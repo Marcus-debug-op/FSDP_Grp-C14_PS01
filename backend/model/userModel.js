@@ -2,12 +2,12 @@
 import pool from "../db.js";
 
 export async function findByEmail(email) {
-  const result = await pool.query("SELECT id, full_name, email, role, password_hash FROM users WHERE email = $1", [email]);
+  const result = await pool.query("SELECT id, full_name, email, role, password_hash, email_verified_at FROM users WHERE email = $1", [email]);
   return result.rows[0];
 }
 
 export async function findById(id) {
-  const result = await pool.query("SELECT id, full_name, email, role FROM users WHERE id = $1", [id]);
+  const result = await pool.query("SELECT id, full_name, email, role, email_verified_at FROM users WHERE id = $1", [id]);
   return result.rows[0];
 }
 
@@ -17,8 +17,10 @@ export async function createStudent({ fullName, email, passwordHash, onboarding,
   try {
     await client.query("BEGIN");
     const result = await client.query(
-      `INSERT INTO users (full_name, email, password_hash, role)
-       VALUES ($1, $2, $3, 'student') RETURNING id, full_name, email, role`,
+      // email_verified_at stays empty until the student clicks the link in
+      // their "Confirm your email" email (FSDP-89, migration 018).
+      `INSERT INTO users (full_name, email, password_hash, role, email_verified_at)
+       VALUES ($1, $2, $3, 'student', NULL) RETURNING id, full_name, email, role, email_verified_at`,
       [fullName, email, passwordHash]
     );
     const user = result.rows[0];

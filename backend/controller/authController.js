@@ -9,6 +9,7 @@ import {
 } from "../utils/contactValidation.js";
 import pool from "../db.js";
 import { welcomeStudent } from "../utils/notices.js";
+import { sendVerificationLink } from "./emailVerificationController.js";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const FILE_TYPES = new Map([
@@ -38,7 +39,8 @@ function createToken(user) {
   return jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: "8h" });
 }
 function publicUser(row) {
-  return { id: row.id, fullName: row.full_name, email: row.email, role: row.role };
+  // emailVerified: FSDP-89. Anyone without the column value yet counts as confirmed.
+  return { id: row.id, fullName: row.full_name, email: row.email, role: row.role, emailVerified: row.email_verified_at !== null };
 }
 function parseEvidence(input) {
   if (!input) return { fileName: null, fileMime: null, fileBuffer: null };
@@ -165,6 +167,8 @@ export async function signup(req, res, next) {
     const user = await User.createStudent({ fullName, email, passwordHash, onboarding, planId: selectedPlanId, preferredCentreId });
     // Welcome notice + email (never throws, and the student doesn't wait for it).
     welcomeStudent(user.id, { centreName: centreResult.rows[0].name });
+    // "Confirm your email" link (FSDP-89). Not awaited, never throws.
+    sendVerificationLink(user);
     return res.status(201).json({ token: createToken(user), user: publicUser(user) });
   } catch (err) {
     if (err.code === "23505") return res.status(409).json({ message: "An account with this email already exists." });

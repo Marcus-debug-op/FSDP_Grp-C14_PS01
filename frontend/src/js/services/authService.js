@@ -35,6 +35,27 @@ export async function getMe(token) {
   return data.user;
 }
 
+// FSDP-90 forgot password. Each returns { message } (check also returns { valid }).
+export const requestPasswordReset = (email) =>
+  request("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
+
+export const checkResetToken = (token) =>
+  request("/api/auth/reset-password/check", { method: "POST", body: JSON.stringify({ token }) });
+
+export const resetPassword = ({ token, password }) =>
+  request("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ token, password }) });
+
+// FSDP-89 confirm email. verifyEmail works without signing in (opened from the email).
+export const verifyEmail = (token) =>
+  request("/api/auth/verify-email", { method: "POST", body: JSON.stringify({ token }) });
+
+// Signed in: sends a new confirmation link. Returns { message, alreadyVerified? }.
+export const resendVerification = () =>
+  request("/api/auth/verify-email/resend", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${localStorage.getItem("shinjukai_token") || ""}` },
+  });
+
 // Step 1 signup check: only returns { exists }, not private application details.
 export const checkSignupEmail = (email) =>
   request("/api/auth/check-email", { method: "POST", body: JSON.stringify({ email }) });
