@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext.jsx";
+import EmailVerifyBanner from "../../components/EmailVerifyBanner.jsx";
 import { getProfile, getPhotoReviewStatus, getApplicationStatus, reapplyForMembership, resubmitApplicationPhoto } from "../../../js/services/studentService.js";
 import "../../../css/student-profile.css";
 
@@ -192,6 +193,8 @@ export default function StudentProfile() {
         <div className="stprofile-heading">
           <div><p className="stprofile-eyebrow">STUDENT ACCOUNT</p><h1>My Profile</h1><p>View the details from your registration.</p></div>
         </div>
+        {/* FSDP-89: only shows until the student confirms their email */}
+        <EmailVerifyBanner />
         {loading ? <div className="stprofile-card" role="status">Loading your profile…</div>
         : error ? <div className="stprofile-card" role="alert"><p>{error}</p><button className="stprofile-action" onClick={() => window.location.reload()}>Try again</button></div>
         : profile && <>

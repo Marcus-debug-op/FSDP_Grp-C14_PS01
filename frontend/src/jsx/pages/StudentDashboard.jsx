@@ -5,6 +5,7 @@ import { useMembershipAccess } from "../context/MembershipAccessContext.jsx";
 import { getDashboard, getNotices } from "../../js/services/studentService.js";
 import ScrollReveal from "../components/ScrollReveal.jsx";
 import CancelBooking from "../components/student/CancelBooking.jsx";
+import EmailVerifyBanner from "../components/EmailVerifyBanner.jsx";
 import "../../css/dashboard.css";
 
 // Student portal home. Leads with the rank progress section, then alternating
@@ -395,6 +396,8 @@ export default function StudentDashboard() {
       {pendingApplication && (
         <section className="section">
           <div className="container narrow">
+            {/* FSDP-89: only shows until the student confirms their email */}
+            <EmailVerifyBanner />
             {pendingApplication.status === "pending_payment" ? (
               <div className="notice notice-fit" role="status">
                 <p><strong>Finish your registration.</strong> Your account is saved, but the registration fee hasn't been paid yet.</p>

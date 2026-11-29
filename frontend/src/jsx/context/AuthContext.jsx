@@ -35,6 +35,14 @@ export function AuthProvider({ children }) {
     loading,
     signup: async (details) => saveSession(await authService.signup(details)),
     login: async (details) => saveSession(await authService.login(details)),
+    // Reloads the signed-in user, e.g. after they confirm their email (FSDP-89).
+    refreshUser: async () => {
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (!token) return null;
+      const fresh = await authService.getMe(token);
+      setUser(fresh);
+      return fresh;
+    },
     logout: () => {
       localStorage.removeItem(TOKEN_KEY);
       setUser(null);

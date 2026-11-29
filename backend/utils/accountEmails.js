@@ -22,6 +22,26 @@ function buildEmail({ fullName, paragraphs, button }) {
   return { text, html };
 }
 
+// FSDP-89. Never throws: sign-up has already worked, and the student can
+// press "Resend email" if this one doesn't arrive.
+export async function sendEmailConfirmation({ to, fullName, token }) {
+  try {
+    const url = `${FRONTEND_URL()}/verify-email?token=${encodeURIComponent(token)}`;
+    const { text, html } = buildEmail({
+      fullName,
+      paragraphs: [
+        "Please confirm this is your email address, so your payment, booking and grading emails reach you.",
+        "Click the button below. The link works once and expires in 24 hours. You'll need to confirm before paying the registration fee.",
+        "If you didn't create an Aikido Shinju-Kai account, you can ignore this email.",
+      ],
+      button: { label: "Confirm my email", url },
+    });
+    await sendEmail({ to, subject: "Confirm your email for Aikido Shinju-Kai", text, html });
+  } catch (err) {
+    console.error("Email confirmation failed to send:", err.message);
+  }
+}
+
 // FSDP-90. Never throws: the forgot-password page shows the same message
 // whether or not this works, so a mail problem is only logged.
 export async function sendPasswordResetEmail({ to, fullName, token }) {

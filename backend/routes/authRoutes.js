@@ -4,6 +4,7 @@ import rateLimit from "express-rate-limit";
 import { requireAuth } from "../middleware/authMiddleware.js";
 import { signup, login, me, myProfilePhoto, checkEmail } from "../controller/authController.js";
 import { forgotPassword, checkResetToken, resetPassword } from "../controller/passwordResetController.js";
+import { verifyEmail, resendVerification } from "../controller/emailVerificationController.js";
 
 const router = Router();
 
@@ -29,6 +30,9 @@ router.post("/login", authLimiter, login);
 router.post("/forgot-password", resetRequestLimiter, forgotPassword);
 router.post("/reset-password/check", authLimiter, checkResetToken);
 router.post("/reset-password", authLimiter, resetPassword);
+// Confirm email after sign-up (FSDP-89). Resend reuses the stricter limit above.
+router.post("/verify-email", authLimiter, verifyEmail);
+router.post("/verify-email/resend", resetRequestLimiter, requireAuth, resendVerification);
 router.get("/me", requireAuth, me);
 router.get("/profile-photo", requireAuth, myProfilePhoto);
 

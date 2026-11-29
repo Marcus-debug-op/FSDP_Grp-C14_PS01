@@ -3,11 +3,16 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { startCheckout } from "../../js/services/paymentService.js";
 import { getRegistrationPlans } from "../../js/services/registrationService.js";
 import { getApplicationStatus } from "../../js/services/studentService.js";
+import { useAuth } from "../context/AuthContext.jsx";
+import EmailVerifyBanner from "../components/EmailVerifyBanner.jsx";
 import "../../css/auth.css";
 
 export default function RegistrationCheckout() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  // FSDP-89: the fee can only be paid after the email is confirmed.
+  const { user } = useAuth();
+  const emailConfirmed = user?.emailVerified !== false;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState(null);
@@ -55,7 +60,7 @@ export default function RegistrationCheckout() {
   }, [navigate]);
 
   async function pay() {
-    if (busy || !verifiedUnpaid) return;
+    if (busy || !verifiedUnpaid || !emailConfirmed) return;
     setBusy(true);
     setError("");
     try {
@@ -80,7 +85,8 @@ export default function RegistrationCheckout() {
     {params.get("cancelled") && <p role="status">Checkout was cancelled. You can try again when ready.</p>}
     {error && <p role="alert" className="form-error">{error}</p>}
     {checking && <p role="status">Checking your registration status...</p>}
-    {verifiedUnpaid && plan && <div className="signup-membership-card">
+    <EmailVerifyBanner />
+    {verifiedUnpaid && plan && emailConfirmed && <div className="signup-membership-card">
       <h2>{plan.name}</h2>
       <p>Registration total: <strong>SGD {(plan.priceCents / 100).toFixed(2)}</strong></p>
       <p>This one-time S$60 fee includes the current-year membership, membership book and handbook. The S$48 annual membership renewal is separate and is not charged today. Training passes and attire are separate.</p>

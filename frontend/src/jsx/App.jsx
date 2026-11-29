@@ -20,6 +20,7 @@ import CheckInQr from "./pages/instructor/CheckInQr.jsx";
 import AuthPage from "./pages/AuthPage.jsx";
 import ForgotPassword from "./pages/ForgotPassword.jsx";
 import ResetPassword from "./pages/ResetPassword.jsx";
+import VerifyEmail from "./pages/VerifyEmail.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Payments from "./pages/Payments.jsx";
 import PaymentSuccess from "./pages/PaymentSuccess.jsx";
@@ -79,6 +80,8 @@ export default function App() {
           {/* Forgot password: request a link, then choose a new password. FSDP-90 */}
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
+          {/* Opened from the "Confirm your email" email. FSDP-89 */}
+          <Route path="/verify-email" element={<VerifyEmail />} />
           {/* Only signed-in users can open the dashboard */}
           <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           {/* Student payments (Stripe Checkout, test mode) */}

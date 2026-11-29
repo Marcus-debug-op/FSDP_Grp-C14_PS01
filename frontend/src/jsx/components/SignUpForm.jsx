@@ -401,7 +401,6 @@ export default function SignUpForm() {
 
             <label className="signup-span-full">Your training goal <textarea required maxLength={500} rows={3} placeholder="What would you like to achieve through Aikido?" value={details.trainingGoal} onChange={e => update("trainingGoal", e.target.value)} /></label>
           </div>
-          <p className="signup-soft-note">Next: secure payment with Stripe.</p>
         </>}
       </div>
 

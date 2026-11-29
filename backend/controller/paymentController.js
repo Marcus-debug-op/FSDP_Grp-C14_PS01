@@ -8,6 +8,7 @@
 import { getStripe } from "../stripe.js";
 import * as Payment from "../model/paymentModel.js";
 import { activateApplicationAfterPayment } from "../model/registrationActivationModel.js";
+import { isEmailVerified } from "./emailVerificationController.js";
 import { paymentReceived } from "../utils/notices.js";
 
 // Registration only: record a Checkout that Stripe itself says is paid, in case
@@ -173,6 +174,11 @@ export async function createCheckout(req, res, next) {
     }
 
     const isRegistration = kind === "membership" && item.name === "Registration (New Member)";
+
+    // FSDP-89: the student must confirm their email before paying the registration fee.
+    if (isRegistration && !(await isEmailVerified(req.user.id))) {
+      return res.status(403).json({ message: "Please confirm your email address before paying. Check your inbox for the confirmation link." });
+    }
 
     // Registration only: if the student already has an unpaid checkout, reuse it
     // instead of creating another payment (prevents paying on an old page that

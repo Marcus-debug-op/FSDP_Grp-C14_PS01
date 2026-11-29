@@ -51,6 +51,25 @@ export async function isValid(raw, purpose) {
   return result.rows[0].ok;
 }
 
+// Uses up an email-confirmation link and marks the email as confirmed, in ONE
+// statement (FSDP-89). Returns the user's id, or null if the link was invalid,
+// used or expired.
+export async function confirmEmail(raw) {
+  const result = await pool.query(
+    `WITH used AS (
+       UPDATE account_tokens SET used_at = NOW()
+       WHERE token_hash = $1 AND purpose = 'email_verify'
+         AND used_at IS NULL AND expires_at > NOW()
+       RETURNING user_id
+     )
+     UPDATE users u SET email_verified_at = COALESCE(u.email_verified_at, NOW())
+     FROM used WHERE u.id = used.user_id
+     RETURNING u.id`,
+    [hashToken(raw)]
+  );
+  return result.rows[0]?.id ?? null;
+}
+
 // Uses up a password-reset link and saves the new password in ONE statement,
 // so two clicks at the same moment can't both succeed, and the link is never
 // used up without the password changing. Returns the user, or null if the
