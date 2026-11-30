@@ -126,7 +126,15 @@ export async function findNextGradingSession(userId) {
              AND (maxb.id IS NULL OR nb.rank_order <= maxb.rank_order)
          )
        )
-     ORDER BY gs.grading_date, gs.start_time
+     -- the grading they've applied for first, then one still taking applications,
+     -- so a closed grading never hides a later one they can apply for. Then soonest first.
+     ORDER BY EXISTS (
+                SELECT 1 FROM grading_applications ga
+                WHERE ga.grading_session_id = gs.id AND ga.student_id = $1
+                  AND ga.status NOT IN ('withdrawn', 'rejected')
+              ) DESC,
+              (gs.registration_closes_on >= ${SGT_TODAY}) DESC,
+              gs.grading_date, gs.start_time
      LIMIT 1`,
     [userId]
   );
