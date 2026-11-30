@@ -7,6 +7,7 @@ import * as Notifications from "../model/notificationModel.js";
 import { getCreditBalance } from "../model/studentModel.js";
 import * as Notices from "../utils/notices.js";
 import { CANCEL_NOTICE_HOURS } from "../model/lessonModel.js";
+import { closedMessage, findClosureFor, listClosures } from "../model/closureModel.js";
 
 const isDate = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 
@@ -35,6 +36,9 @@ function monthGrid(month) {
   return { from: mondayOf(`${month}-01`), to: addDays(mondayOf(lastDay), 6) };
 }
 
+const closureList = (closures) =>
+  closures.map((c) => ({ id: c.id, date: c.date, reason: c.reason, centreName: c.centreName, allDojos: c.allDojos }));
+
 // GET /api/student/timetable?week=YYYY-MM-DD   (any day in the week; defaults to this week)
 // GET /api/student/timetable?month=YYYY-MM     (a whole month for the month view)
 export async function getTimetable(req, res, next) {
@@ -45,10 +49,10 @@ export async function getTimetable(req, res, next) {
         return res.status(400).json({ message: "That month isn't valid." });
       }
       const { from, to } = monthGrid(month);
-      const items = await Timetable.getRange(req.user.id, from, to);
+      const [items, closures] = await Promise.all([Timetable.getRange(req.user.id, from, to), listClosures({ from, to })]);
       return res.json({
         month, thisMonth: todaySgt().slice(0, 7), from, to,
-        today: todaySgt(), cancelNoticeHours: CANCEL_NOTICE_HOURS, items,
+        today: todaySgt(), cancelNoticeHours: CANCEL_NOTICE_HOURS, items, closures: closureList(closures),
       });
     }
 
@@ -56,8 +60,14 @@ export async function getTimetable(req, res, next) {
       return res.status(400).json({ message: "That week isn't valid." });
     }
     const weekStart = mondayOf(req.query.week || todaySgt());
-    const items = await Timetable.getWeek(req.user.id, weekStart);
-    res.json({ weekStart, thisWeek: mondayOf(todaySgt()), today: todaySgt(), cancelNoticeHours: CANCEL_NOTICE_HOURS, items });
+    const [items, closures] = await Promise.all([
+      Timetable.getWeek(req.user.id, weekStart),
+      listClosures({ from: weekStart, to: addDays(weekStart, 6) }),
+    ]);
+    res.json({
+      weekStart, thisWeek: mondayOf(todaySgt()), today: todaySgt(), cancelNoticeHours: CANCEL_NOTICE_HOURS, items,
+      closures: closureList(closures),
+    });
   } catch (err) {
     next(err);
   }
@@ -112,6 +122,8 @@ export async function requestPrivateLesson(req, res, next) {
   if (note.length > 500) return res.status(400).json({ message: "Please keep your note under 500 characters." });
 
   try {
+    const closure = await findClosureFor(body.preferredDate, centreId);
+    if (closure) return res.status(409).json({ message: closedMessage(closure, null, Notices.longDate(body.preferredDate)) });
     const request = await Private.requestLesson(req.user.id, {
       centreId,
       preferredDate: body.preferredDate,

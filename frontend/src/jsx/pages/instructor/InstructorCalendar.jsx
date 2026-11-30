@@ -5,6 +5,7 @@ import { addDays, formatTime, todayString } from "../../../js/utils/formatters.j
 import InstructorNavbar from "../../components/InstructorNavbar.jsx";
 import PrivateLessonCard from "../../components/PrivateLessonCard.jsx";
 import MovedNote from "../../components/MovedNote.jsx";
+import ClosureNotice from "../../components/ClosureNotice.jsx";
 import "../../../css/auth.css";
 import "../../../css/instructor.css";
 
@@ -70,6 +71,7 @@ export default function InstructorCalendar() {
   const classesOn = (date) => calendar?.classes.filter((item) => item.date === date) || [];
   const gradingsOn = (date) => calendar?.gradings.filter((item) => item.date === date) || [];
   const privatesOn = (date) => calendar?.privateLessons.filter((item) => item.date === date) || [];
+  const closuresOn = (date) => calendar?.closures?.filter((item) => item.date === date) || [];
   const selectedClasses = classesOn(selected);
   const selectedGradings = gradingsOn(selected);
   const selectedPrivates = privatesOn(selected);
@@ -106,6 +108,7 @@ export default function InstructorCalendar() {
               const classes = classesOn(date);
               const gradings = gradingsOn(date);
               const privates = privatesOn(date);
+              const closed = closuresOn(date);
               const count = classes.length + gradings.length + privates.length;
               // Private lessons first (there are few), then classes, up to CHIPS_PER_DAY chips.
               const lessonChips = [
@@ -115,7 +118,8 @@ export default function InstructorCalendar() {
               const hidden = lessonChips.length - CHIPS_PER_DAY;
               const label = `${dayTitle(date)}, ${plural(classes.length, "class", "classes")}`
                 + `${privates.length ? `, ${plural(privates.length, "private lesson")}` : ""}`
-                + `${gradings.length ? `, ${plural(gradings.length, "grading")}` : ""}`;
+                + `${gradings.length ? `, ${plural(gradings.length, "grading")}` : ""}`
+                + `${closed.length ? `, ${closed.map((c) => `${c.allDojos ? "all dojos" : c.centreName} closed`).join(", ")}` : ""}`;
 
               return (
                 <button
@@ -127,6 +131,9 @@ export default function InstructorCalendar() {
                   onClick={() => pickDay(date)}
                 >
                   <span className="calendar-date">{Number(date.slice(8))}</span>
+                  {closed.length > 0 && (
+                    <span className="calendar-chip calendar-chip-closed">{closed[0].allDojos ? "All closed" : "Dojo closed"}</span>
+                  )}
                   {gradings.map((item) => <span className="calendar-chip calendar-chip-grading" key={item.id}>Grading</span>)}
                   {lessonChips.slice(0, CHIPS_PER_DAY).map((chip) => (
                     <span className={chip.isPrivate ? "calendar-chip calendar-chip-private" : "calendar-chip"} key={chip.key}>{chip.text}</span>
@@ -142,6 +149,8 @@ export default function InstructorCalendar() {
 
           <div className="calendar-list" ref={listRef}>
             <h2 className="calendar-list-title">{dayTitle(selected)}</h2>
+
+            <ClosureNotice closures={closuresOn(selected)} title="Closed on this day" note="Classes at these dojos are cancelled." />
 
             {calendar && nothingSelected && (
               <p className="notice">Nothing is assigned to you on this day.</p>

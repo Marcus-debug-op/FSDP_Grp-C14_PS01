@@ -28,6 +28,15 @@ router.post("/centres", admin.createCentre);
 router.put("/centres/:id", admin.updateCentre);
 router.patch("/centres/:id/status", admin.setCentreStatus);
 
+router.get("/closures", admin.listClosures);
+router.get("/closures/preview", admin.previewClosure);
+router.get("/closures/holidays", admin.listPublicHolidays);
+router.post("/closures/holidays/refresh", admin.refreshPublicHolidays);
+router.patch("/closures/holidays/settings", admin.setHolidaySettings);
+router.patch("/closures/holidays/:date", admin.setHolidayClosing);
+router.post("/closures", admin.createClosure);
+router.delete("/closures/:id", admin.deleteClosure);
+
 router.get("/instructors", admin.listInstructors);
 router.get("/belts", admin.listBelts);
 

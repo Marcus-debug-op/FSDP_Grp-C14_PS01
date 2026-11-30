@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import ClassCard from "../components/ClassCard.jsx";
-import { getClasses } from "../../js/services/classService.js";
+import { getClasses, getClosures } from "../../js/services/classService.js";
+import ClosureNotice from "../components/ClosureNotice.jsx";
 import { DAYS } from "../../js/data/hqClasses.js";
 import "../../css/content.css";
 import ScrollReveal from "../components/ScrollReveal.jsx";
@@ -10,6 +11,7 @@ import usePageTitle from "../../js/hooks/usePageTitle.js";
 export default function PublicTimetable() {
   usePageTitle("Timetable");
   const [classes, setClasses] = useState([]);
+  const [closures, setClosures] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [centre, setCentre] = useState("All");
@@ -26,6 +28,7 @@ export default function PublicTimetable() {
       setClasses(list);
       setLoading(false);
     });
+    getClosures().then(setClosures).catch(() => {});
   }, []);
 
   // Build the dropdown choices from whatever is in the data
@@ -56,6 +59,12 @@ export default function PublicTimetable() {
         </p>
 
         </ScrollReveal>
+
+        <ClosureNotice
+          closures={closures}
+          title="Upcoming closures"
+          note="Classes don't run on these days. The timetable below is the usual weekly schedule."
+        />
 
         <ScrollReveal className="filters">
           <label>

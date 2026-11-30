@@ -7,6 +7,7 @@ import InstructorNavbar from "../../components/InstructorNavbar.jsx";
 import PrivateLessonCard from "../../components/PrivateLessonCard.jsx";
 import MovedNote from "../../components/MovedNote.jsx";
 import ScrollReveal from "../../components/ScrollReveal.jsx";
+import ClosureNotice from "../../components/ClosureNotice.jsx";
 import CountUp from "../../components/CountUp.jsx";
 import "../../../css/auth.css";
 import "../../../css/instructor.css";
@@ -70,6 +71,7 @@ export default function InstructorDashboard() {
   const { user } = useAuth();
   const [classes, setClasses] = useState(null);
   const [privates, setPrivates] = useState([]);
+  const [closures, setClosures] = useState([]);
   const [tomorrow, setTomorrow] = useState(null);
   const [offers, setOffers] = useState(null);
   const [gradings, setGradings] = useState([]);
@@ -78,7 +80,7 @@ export default function InstructorDashboard() {
 
   useEffect(() => {
     getToday()
-      .then((data) => { setClasses(data.classes); setPrivates(data.privateLessons || []); })
+      .then((data) => { setClasses(data.classes); setPrivates(data.privateLessons || []); setClosures(data.closures || []); })
       .catch((err) => setError(err.message));
     // The rest only adds to the hero, so a failure there just leaves a number out.
     getToday(todayString(1)).then((d) => setTomorrow(d.classes.length + (d.privateLessons || []).length)).catch(() => {});
@@ -168,6 +170,7 @@ export default function InstructorDashboard() {
             </p>
             <h2>Today's classes</h2>
             {error && <p className="form-error" role="alert">{error}</p>}
+            <ClosureNotice closures={closures} title="Closed today" note="Classes at these dojos are cancelled today." />
             {classes?.length === 0 && privates.length === 0 && <p className="notice">You have no classes today.</p>}
           </ScrollReveal>
 

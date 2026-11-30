@@ -34,6 +34,16 @@ export const updateCentre = (id, centre) => request(`/centres/${id}`, { method: 
 export const setCentreStatus = (id, isActive) =>
   request(`/centres/${id}/status`, { method: "PATCH", body: { isActive } }).then((d) => d.centre);
 
+export const getClosures = (view) => request("/closures", { query: { view } }).then((d) => d.closures);
+export const previewClosure = (query) => request("/closures/preview", { query }).then((d) => d.preview);
+export const getPublicHolidays = () => request("/closures/holidays");
+export const refreshPublicHolidays = () => request("/closures/holidays/refresh", { method: "POST" });
+export const setHolidayAutoClose = (autoClose) => request("/closures/holidays/settings", { method: "PATCH", body: { autoClose } });
+export const setHolidayClosing = (date, closeDojos) =>
+  request(`/closures/holidays/${date}`, { method: "PATCH", body: { closeDojos } });
+export const createClosure = (closure) => request("/closures", { method: "POST", body: closure });
+export const deleteClosure = (id) => request(`/closures/${id}`, { method: "DELETE" }).then((d) => d.closure);
+
 export const getInstructors = () => request("/instructors").then((d) => d.instructors);
 
 export const getSchedule = (query) => request("/schedule", { query });
@@ -46,6 +56,7 @@ export const searchStudents = (query) => request("/students", { query });
 export const getStudent = (id) => request(`/students/${id}`);
 
 export const getPrivateLessons = (view) => request("/private-lessons", { query: { view } });
+export const getSlotAvailability = (query) => request("/private-lessons/availability", { query });
 export const getInstructorAvailability = (query) =>
   request("/private-lessons/availability", { query }).then((d) => d.instructors);
 export const createPrivateLesson = (lesson) => request("/private-lessons", { method: "POST", body: lesson }).then((d) => d.lesson);

@@ -13,6 +13,7 @@ import publicClassRoutes from "./routes/publicClassRoutes.js";
 import registrationRoutes from "./routes/registrationRoutes.js";
 import gradingRoutes from "./routes/gradingRoutes.js"; 
 import sessionRoutes from "./routes/sessionRoutes.js";
+import { startHolidaySync } from "./utils/holidaySync.js";
 
 
 dotenv.config();
@@ -64,4 +65,7 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`API running on http://localhost:${PORT}`));
+app.listen(PORT, () => {
+  console.log(`API running on http://localhost:${PORT}`);
+  if (process.env.HOLIDAY_SYNC !== "off") startHolidaySync();
+});

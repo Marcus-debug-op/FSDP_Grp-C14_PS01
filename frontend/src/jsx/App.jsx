@@ -28,6 +28,7 @@ import RegistrationCheckout from "./pages/RegistrationCheckout.jsx";
 import ComingSoon from "./pages/ComingSoon.jsx";
 import AdminSchedule from "./pages/admin/AdminSchedule.jsx";
 import ManageDojos from "./pages/admin/ManageDojos.jsx";
+import AdminClosures from "./pages/admin/AdminClosures.jsx";
 import AdminAttendance from "./pages/admin/AdminAttendance.jsx";
 import AdminStudents from "./pages/admin/AdminStudents.jsx";
 import AdminMembershipApplications from "./pages/admin/AdminMembershipApplications.jsx";
@@ -100,6 +101,7 @@ export default function App() {
           <Route path="/grading" element={<ProtectedRoute activeMembership role="student"><Grading /></ProtectedRoute>} />
           <Route path="/admin/schedule" element={<ProtectedRoute role="admin"><AdminSchedule /></ProtectedRoute>} />
           <Route path="/admin/dojos" element={<ProtectedRoute role="admin"><ManageDojos /></ProtectedRoute>} />
+          <Route path="/admin/closures" element={<ProtectedRoute role="admin"><AdminClosures /></ProtectedRoute>} />
           <Route path="/admin/attendance" element={<ProtectedRoute role="admin"><AdminAttendance /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute role="student"><StudentProfile /></ProtectedRoute>} />
           <Route path="/admin/applications" element={<ProtectedRoute role="admin"><AdminMembershipApplications /></ProtectedRoute>} />

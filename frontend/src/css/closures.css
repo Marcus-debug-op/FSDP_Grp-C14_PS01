@@ -1,0 +1,9 @@
+.closure-notice {
+  margin: 1.5rem 0; padding: 1rem 1.2rem; border: 1px solid #e9c9c3; border-left: 4px solid var(--accent);
+  border-radius: 8px; background: #fbf1ef;
+}
+.closure-notice-title { margin: 0 0 0.35rem; font-weight: 700; color: var(--accent-text); }
+.closure-notice ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
+.closure-notice li { display: flex; flex-wrap: wrap; gap: 0 0.5rem; }
+.closure-notice-day { font-weight: 700; min-width: 7.5rem; }
+.closure-notice-more { margin: 0.4rem 0 0; font-size: 0.9rem; color: var(--muted); }

@@ -473,3 +473,5 @@ button.calendar-day:hover { background: var(--surface); }
   .roster-options { width: 100%; }
   .roster-option { flex: 1; }
 }
+
+.calendar-chip.calendar-chip-closed { border-left-color: var(--accent); background: #fbe3df; color: var(--accent-text); font-weight: 700; }

@@ -1,6 +1,7 @@
 import { Router } from "express";
-import { getPublicClasses } from "../controller/publicClassController.js";
+import { getClosures, getPublicClasses } from "../controller/publicClassController.js";
 
 const router = Router();
 router.get("/", getPublicClasses);
+router.get("/closures", getClosures);
 export default router;

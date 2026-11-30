@@ -60,6 +60,13 @@ const PATHS = {
       <path d="M10 20v-5h4v5" />
     </>
   ),
+  closures: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M3 10h18M8 3v4M16 3v4" />
+      <path d="M9.5 13.5l5 5M14.5 13.5l-5 5" />
+    </>
+  ),
   signOut: (
     <>
       <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />

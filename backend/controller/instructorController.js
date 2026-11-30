@@ -5,6 +5,7 @@ import { isValidDate } from "../utils/schedule.js";
 import { notify } from "../model/notificationModel.js";
 import { sendOfferDeclinedNotice } from "../model/lessonOfferModel.js";
 import { longDate, clock } from "../utils/notices.js";
+import { listClosures } from "../model/closureModel.js";
 
 const ATTENDANCE_STATUSES = ["present", "absent"];
 
@@ -67,6 +68,8 @@ async function findOwnSession(req, res) {
 }
 
 // Today's date in Singapore as YYYY-MM-DD ("en-CA" writes dates that way).
+const publicClosure = (c) => ({ id: c.id, date: c.date, reason: c.reason, centreName: c.centreName, allDojos: c.allDojos });
+
 const singaporeToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" });
 
 // A 1-on-1 lesson the instructor has accepted. status is scheduled, completed
@@ -125,11 +128,13 @@ export async function listClasses(req, res, next) {
     }
 
     const day = date || singaporeToday();
-    const [rows, privateRows] = await Promise.all([
+    const [rows, privateRows, closures] = await Promise.all([
       Instructor.listClassesOn(req.user.id, date),
       Instructor.listPrivateLessonsBetween(req.user.id, day, day),
+      listClosures({ from: day, to: day }),
     ]);
     res.json({
+      closures: closures.map(publicClosure),
       classes: rows.map((row) => ({ ...publicSession(row), booked: row.booked, marked: row.marked })),
       privateLessons: privateRows.map(publicPrivateLesson),
     });
@@ -151,13 +156,15 @@ export async function getCalendar(req, res, next) {
     const from = `${month}-01`;
     const to = `${month}-${String(lastDay).padStart(2, "0")}`;
 
-    const [classes, gradings, privateRows] = await Promise.all([
+    const [classes, gradings, privateRows, closures] = await Promise.all([
       Instructor.listClassesBetween(req.user.id, from, to),
       Instructor.listGradingsBetween(req.user.id, from, to),
       Instructor.listPrivateLessonsBetween(req.user.id, from, to),
+      listClosures({ from, to }),
     ]);
 
     res.json({
+      closures: closures.map(publicClosure),
       classes: classes.map((row) => ({ ...publicSession(row), booked: row.booked, marked: row.marked })),
       privateLessons: privateRows.map(publicPrivateLesson),
       gradings: gradings.map((row) => ({
