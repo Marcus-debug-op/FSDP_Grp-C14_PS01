@@ -20,14 +20,14 @@ function longDate(ymd) {
 export default function GradingCountdown({ grading, memberActive = true }) {
   if (!grading?.profileReady || grading.atHighestBelt || !grading.nextBelt) return null;
 
-  const { nextGrading: session, application, nextBelt } = grading;
+  const { nextGrading: session, application } = grading;
   const applied = hasLiveApplication(grading);
   // A grading this student can apply for, or already has.
   const live = Boolean(session && (session.registrationOpen || applied));
 
   return (
     <div className="gcd">
-      {live ? <Countdown session={session} application={applied ? application : null} /> : <NoGrading session={session} nextBelt={nextBelt} />}
+      {live ? <Countdown session={session} application={applied ? application : null} /> : <NoGrading />}
       <Checklist progress={grading.progress} />
       <Action grading={grading} applied={applied} live={live} memberActive={memberActive} />
     </div>
@@ -57,12 +57,15 @@ function Countdown({ session, application }) {
   );
 }
 
-function NoGrading({ session, nextBelt }) {
+// Nothing on the calendar for this belt yet -- either the last grading's
+// registration has closed or none has been scheduled. Both read as the same
+// status, so this is an indicator rather than a sentence; the Grading page
+// still spells out the dates.
+function NoGrading() {
   return (
-    <p className="gcd-none">
-      {session
-        ? `Registration for the ${formatDate(session.gradingDate)} grading closed on ${formatDate(session.registrationClosesOn)}. The next date will show here once it's scheduled.`
-        : `No grading is scheduled for ${nextBelt.name} yet. The date will show here once it is.`}
+    <p className="gcd-pending">
+      <span className="gcd-pending-dot" aria-hidden="true" />
+      Pending schedule for next grading
     </p>
   );
 }
@@ -79,9 +82,6 @@ function Checklist({ progress }) {
       label: "Classes",
       value: classes.required ? `${classes.attended}/${classes.required}` : String(classes.attended),
       met: classes.met,
-      note: !classes.required
-        ? "No minimum"
-        : classes.met ? "Met" : `${plural(classes.remaining, "class", "classes")} to go`,
     },
     {
       label: "Time at belt",
@@ -89,9 +89,6 @@ function Checklist({ progress }) {
         ? `${timeAtBelt.months}/${timeAtBelt.requiredMonths}`
         : plural(timeAtBelt.months, "month"),
       met: timeAtBelt.met,
-      note: !timeAtBelt.requiredMonths
-        ? "No minimum for this grade"
-        : timeAtBelt.met ? "Met" : `${plural(timeAtBelt.remainingMonths, "month")} to go`,
     },
   ];
 
@@ -99,11 +96,9 @@ function Checklist({ progress }) {
     <ul className="gcd-check">
       {rows.map((row) => (
         <li key={row.label} className={row.met ? "gcd-check-row is-met" : "gcd-check-row"}>
-          <span className="gcd-check-icon" aria-hidden="true">{row.met ? <CheckIcon /> : <ClockIcon />}</span>
+          <span className="gcd-check-icon">{row.met ? <CheckIcon /> : <ClockIcon />}</span>
           <span className="gcd-check-label">{row.label}</span>
           <strong className="gcd-check-value">{row.value}</strong>
-          {/* The note states met/unmet in words, so the icon stays decorative. */}
-          <span className="gcd-check-note">{row.note}</span>
         </li>
       ))}
     </ul>
@@ -113,7 +108,8 @@ function Checklist({ progress }) {
 function CheckIcon() {
   return (
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
-      strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" role="img">
+      <title>Requirement met</title>
       <path d="M20 6 9 17l-5-5" />
     </svg>
   );
@@ -122,7 +118,8 @@ function CheckIcon() {
 function ClockIcon() {
   return (
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
-      strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" role="img">
+      <title>Not yet met</title>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 7.5v4.8l3 1.8" />
     </svg>
