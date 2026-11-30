@@ -2,6 +2,10 @@ import * as Admin from "../model/adminModel.js";
 import * as Lessons from "../model/privateLessonModel.js";
 import * as Grading from "../model/adminGradingModel.js";
 import * as Cover from "../model/adminCoverModel.js";
+import * as Closures from "../model/closureModel.js";
+import * as Holidays from "../model/holidayModel.js";
+import { announceClosure } from "../utils/closureNotices.js";
+import { closeHoliday, applyHolidayClosures, syncHolidays } from "../utils/holidaySync.js";
 import { sendOfferNotice } from "../model/lessonOfferModel.js";
 import { privateLessonScheduled, privateLessonClosed, lessonCancelled } from "../utils/notices.js";
 import { addDays, dateFromToday, isValidDate, isValidTime, mondayOf } from "../utils/schedule.js";
@@ -21,7 +25,7 @@ function handle(fn) {
     try {
       await fn(req, res);
     } catch (err) {
-      if (err instanceof HttpError || err instanceof Lessons.LessonError) {
+      if (err instanceof HttpError || err instanceof Lessons.LessonError || err instanceof Closures.ClosureError) {
         return res.status(err.status).json({ message: err.message });
       }
       next(err);
@@ -125,7 +129,8 @@ export const getSchedule = handle(async (req, res) => {
   const items = [...classes.map((item) => ({ ...item, kind: "class" })), ...privateLessons].sort(
     (a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime) || a.centreName.localeCompare(b.centreName)
   );
-  res.json({ weekStart, weekEnd, items });
+  const closures = await Closures.listClosures({ from: weekStart, to: weekEnd, centreId: filters.centreId ?? null });
+  res.json({ weekStart, weekEnd, items, closures });
 });
 
 
@@ -284,11 +289,16 @@ export const getInstructorAvailability = handle(async (req, res) => {
   const { startTime, endTime } = timeRange(req.query.startTime, req.query.endTime);
   const centreId = parseId(req.query.centreId, "Dojo");
   const excludeLessonId = optionalId(req.query.lessonId, "Lesson ID") || null;
-  res.json({ instructors: await Lessons.listInstructorAvailability({ date, startTime, endTime, centreId, excludeLessonId }) });
+  const [instructors, closure] = await Promise.all([
+    Lessons.listInstructorAvailability({ date, startTime, endTime, centreId, excludeLessonId }),
+    Closures.findClosureFor(date, centreId),
+  ]);
+  res.json({ instructors, closure });
 });
 
 export const createPrivateLesson = handle(async (req, res) => {
   const body = req.body || {};
+  await assertOpen(body.date, body.centreId);
   const lesson = await Lessons.scheduleLesson({
     studentId: parseId(body.studentId, "Student"),
     centreId: parseId(body.centreId, "Dojo"),
@@ -304,6 +314,7 @@ export const createPrivateLesson = handle(async (req, res) => {
 
 export const schedulePrivateLesson = handle(async (req, res) => {
   const body = req.body || {};
+  await assertOpen(body.date, body.centreId);
   const lesson = await Lessons.scheduleLesson({
     lessonId: parseId(req.params.id, "Lesson ID"),
     centreId: parseId(body.centreId, "Dojo"),
@@ -490,6 +501,7 @@ export const createGradingSession = handle(async (req, res) => {
   const minBeltId = parseId(body.minBeltId, "Lowest belt graded");
   const maxBeltId = parseId(body.maxBeltId, "Highest belt graded");
   const examinerId = optionalId(body.examinerId, "Examiner") || null;
+  await assertOpen(gradingDate, centreId);
 
   const [centre, minBelt, maxBelt, examiner] = await Promise.all([
     Grading.findActiveCentre(centreId),
@@ -524,4 +536,98 @@ export const getGradingApplications = handle(async (req, res) => {
       eligible: applications.filter((a) => a.eligible).length,
     },
   });
+});
+
+async function assertOpen(date, centreId) {
+  if (!isValidDate(date)) return;
+  const id = Number(centreId);
+  if (!Number.isInteger(id) || id <= 0) return;
+  const closure = await Closures.findClosureFor(date, id);
+  if (closure) throw new HttpError(409, Closures.closedMessage(closure, null, formatDay(date)));
+}
+
+function formatDay(ymd) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-SG", {
+    weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+  });
+}
+
+function closureInput(source) {
+  const date = validDate(source.date, "Date");
+  const centreId = optionalId(source.centreId, "Dojo") || null;
+  return { date, centreId };
+}
+
+export const listClosures = handle(async (req, res) => {
+  const view = req.query.view === "past" ? "past" : "upcoming";
+  res.json({ view, closures: await Closures.listForAdmin(view) });
+});
+
+export const previewClosure = handle(async (req, res) => {
+  res.json({ preview: await Closures.previewClosure(closureInput(req.query)) });
+});
+
+async function holidayState() {
+  const [settings, holidays] = await Promise.all([Holidays.getSettings(), Holidays.listUpcoming()]);
+  return {
+    settings: {
+      autoClose: settings.auto_close,
+      lastSyncedAt: settings.last_synced_at,
+      source: settings.last_source,
+      error: settings.last_error,
+    },
+    holidays,
+  };
+}
+
+export const listPublicHolidays = handle(async (req, res) => {
+  await syncHolidays();
+  res.json(await holidayState());
+});
+
+export const refreshPublicHolidays = handle(async (req, res) => {
+  const { closed } = await syncHolidays({ force: true });
+  res.json({ ...(await holidayState()), closed });
+});
+
+export const setHolidaySettings = handle(async (req, res) => {
+  const autoClose = bool((req.body || {}).autoClose, "Automatic closing");
+  await Holidays.setAutoClose(autoClose);
+  const { closed } = autoClose ? await applyHolidayClosures() : { closed: [] };
+  res.json({ ...(await holidayState()), closed });
+});
+
+export const setHolidayClosing = handle(async (req, res) => {
+  const date = validDate(req.params.date, "Holiday date");
+  const closeDojos = bool((req.body || {}).closeDojos, "Close dojos");
+  const holiday = await Holidays.findHoliday(date);
+  if (!holiday) throw notFound("That public holiday couldn't be found.");
+  await Holidays.setCloseDojos(date, closeDojos);
+  const closed = [];
+  if (closeDojos) {
+    const existing = await Closures.findClosureFor(date, null);
+    if (!existing) closed.push(await closeHoliday(holiday, req.user));
+  } else {
+    const existing = await Closures.findClosureFor(date, null);
+    if (existing && existing.allDojos && !existing.isPast) await Closures.deleteClosure(existing.id);
+  }
+  res.json({ ...(await holidayState()), closed });
+});
+
+export const createClosure = handle(async (req, res) => {
+  const body = req.body || {};
+  const { date, centreId } = closureInput(body);
+  const kind = Closures.KINDS.includes(body.kind) ? body.kind : "closure";
+  const reason = text(body.reason, "Reason", { max: 120 });
+  const result = await Closures.createClosure({ date, centreId, kind, reason, user: req.user });
+  res.status(201).json(announceClosure(result));
+});
+
+export const deleteClosure = handle(async (req, res) => {
+  const closure = await Closures.deleteClosure(parseId(req.params.id, "Closure ID"));
+  if (closure.allDojos && closure.kind === "public_holiday" && (await Holidays.findHoliday(closure.date))) {
+    await Holidays.setCloseDojos(closure.date, false);
+  }
+  res.json({ closure });
 });

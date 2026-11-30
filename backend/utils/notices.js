@@ -235,6 +235,30 @@ export function privateLessonClosed(lesson, refunded) {
   });
 }
 
+export function classesClosed(instructorId, closure, items) {
+  const where = closure.allDojos ? "All dojos are" : `${closure.centreName} is`;
+  const lines = items
+    .slice()
+    .sort((a, b) => a.startTime.localeCompare(b.startTime))
+    .map((i) => `${clock(i.startTime)} ${i.title} at ${i.centre}`);
+  return notify({
+    userId: instructorId,
+    type: "lesson_cancelled",
+    title: `Closed: ${longDate(closure.date)}`,
+    body: `${where} closed on ${longDate(closure.date)} for ${closure.reason}. Cancelled: ${lines.join("; ")}.`,
+    dedupeKey: `closure:${closure.id}:${instructorId}`,
+    email: {
+      subject: `Dojo closed on ${longDate(closure.date)}: your lessons are cancelled`,
+      paragraphs: [
+        `${where} closed on ${longDate(closure.date)} for ${closure.reason}.`,
+        `These lessons you were teaching have been cancelled: ${lines.join("; ")}.`,
+        "Students who booked have been told and given their credits back. You don't need to do anything.",
+      ],
+      button: { label: "View my calendar", path: "/instructor/calendar" },
+    },
+  });
+}
+
 // Brief outcome 1: new students "receive automated welcome emails".
 // Sent once, right after sign-up. dedupe_key welcome:<id> stops a second one.
 export function welcomeStudent(studentId, { centreName }) {

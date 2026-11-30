@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import ScrollReveal from "../../components/ScrollReveal.jsx";
 import CancelBooking from "../../components/student/CancelBooking.jsx";
 import { getTimetable, getTimetableMonth, getHistory } from "../../../js/services/lessonService.js";
+import ClosureNotice from "../../components/ClosureNotice.jsx";
 import {
   addDays, formatShortDate, formatTime, formatWeekRange,
 } from "../../../js/utils/formatters.js";
@@ -275,6 +276,7 @@ function WeekView() {
           days marked below.
         </p>
       )}
+      <ClosureNotice closures={data.closures} title="Dojo closures this week" />
 
       {data.items.length === 0 && (
         <p className="mt-empty">
@@ -370,6 +372,7 @@ function MonthView() {
           days marked below.
         </p>
       )}
+      <ClosureNotice closures={(data.closures || []).filter((c) => c.date.startsWith(shown))} title="Dojo closures this month" />
 
       {inMonth.length === 0 && (
         <p className="mt-empty">

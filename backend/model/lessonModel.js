@@ -95,6 +95,8 @@ export async function listUpcoming(studentId, rankOrder, filters = {}) {
          AND ($5::int IS NULL OR EXTRACT(DOW FROM cs.session_date) = $5)
          AND ($6::int IS NULL OR cs.instructor_id = $6)
          AND ($9::date IS NULL OR cs.session_date = $9)
+         AND NOT EXISTS (SELECT 1 FROM dojo_closures dc
+                         WHERE dc.closure_date = cs.session_date AND (dc.centre_id IS NULL OR dc.centre_id = ce.id))
      ) lessons
      WHERE NOT $7::boolean OR suits_belt
      ORDER BY session_date, start_time, title`,

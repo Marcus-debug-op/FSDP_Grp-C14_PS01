@@ -6,6 +6,7 @@ import {
   createPrivateLesson,
   getCentres,
   getInstructorAvailability,
+  getSlotAvailability,
   getPrivateLessons,
   recordPrivateLessonOutcome,
   schedulePrivateLesson,
@@ -115,6 +116,7 @@ function LessonForm({ request, centres, onSaved, onCancel }) {
   const [instructorId, setInstructorId] = useState("");
   const [adminNote, setAdminNote] = useState("");
   const [instructors, setInstructors] = useState(null);
+  const [closure, setClosure] = useState(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const headingRef = useRef(null);
@@ -128,12 +130,14 @@ function LessonForm({ request, centres, onSaved, onCancel }) {
   useEffect(() => {
     if (!slotReady) {
       setInstructors(null);
+      setClosure(null);
       return undefined;
     }
     let active = true;
-    getInstructorAvailability({ centreId, date, startTime, endTime, lessonId: request?.id })
-      .then((list) => {
+    getSlotAvailability({ centreId, date, startTime, endTime, lessonId: request?.id })
+      .then(({ instructors: list, closure: closed }) => {
         if (!active) return;
+        setClosure(closed || null);
         setInstructors(list);
         setInstructorId((current) => (list.some((i) => String(i.id) === current && i.isFree) ? current : ""));
       })
@@ -211,6 +215,13 @@ function LessonForm({ request, centres, onSaved, onCancel }) {
           </label>
         </div>
 
+        {closure && (
+          <p className="form-error" role="alert">
+            {closure.allDojos ? "All dojos are" : `${closure.centreName} is`} closed on this day for {closure.reason}. Please pick
+            another date.
+          </p>
+        )}
+
         <label>
           Instructor
           <select value={instructorId} onChange={(e) => setInstructorId(e.target.value)} disabled={!instructors} required>
@@ -239,7 +250,7 @@ function LessonForm({ request, centres, onSaved, onCancel }) {
         </label>
 
         <div className="button-row form-buttons">
-          <button type="submit" className="btn btn-primary" disabled={saving || short}>
+          <button type="submit" className="btn btn-primary" disabled={saving || short || Boolean(closure)}>
             {saving ? "Scheduling..." : "Schedule Lesson"}
           </button>
           <button type="button" className="link-button" onClick={onCancel}>Cancel</button>

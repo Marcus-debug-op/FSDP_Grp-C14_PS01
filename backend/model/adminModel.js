@@ -66,7 +66,11 @@ const scheduleSql = `
     WHERE cs.session_date BETWEEN $1::date AND $2::date
     UNION ALL
     SELECT 'class-' || c.id || '-' || days.day, c.id, c.title, days.day,
-           c.start_time, c.end_time, c.centre_id, c.instructor_id, 'scheduled', c.capacity,
+           c.start_time, c.end_time, c.centre_id, c.instructor_id,
+           CASE WHEN EXISTS (SELECT 1 FROM dojo_closures dc
+                             WHERE dc.closure_date = days.day AND (dc.centre_id IS NULL OR dc.centre_id = c.centre_id))
+                THEN 'cancelled' ELSE 'scheduled' END,
+           c.capacity,
            c.min_belt_id, c.max_belt_id
     FROM classes c
     JOIN days ON c.day_of_week % 7 = EXTRACT(DOW FROM days.day)

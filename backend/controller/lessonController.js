@@ -3,6 +3,8 @@ import * as Lesson from "../model/lessonModel.js";
 import * as Student from "../model/studentModel.js";
 import { listUpcomingForStudent as listMyPrivateLessons } from "../model/studentPrivateLessonModel.js";
 import * as Notices from "../utils/notices.js";
+import { closureForSession, closedMessage, listClosures } from "../model/closureModel.js";
+import { addDays } from "../utils/schedule.js";
 
 const isDate = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 const TYPES = ["all", "group", "private"];
@@ -36,7 +38,8 @@ export async function listLessons(req, res, next) {
 
     const studentId = req.user.id;
     const rankOrder = await Lesson.getRankOrder(studentId);
-    const [lessons, privates, options, credits, membership] = await Promise.all([
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" });
+    const [lessons, privates, options, credits, membership, closures] = await Promise.all([
       type === "private" ? [] : Lesson.listUpcoming(studentId, rankOrder, filters),
       type === "group" || filters.instructorId || filters.suitsBelt
         ? []
@@ -44,6 +47,7 @@ export async function listLessons(req, res, next) {
       Lesson.getFilterOptions(),
       Student.getCreditBalance(studentId),
       Student.getMembership(studentId),
+      listClosures({ from: today, to: addDays(today, Lesson.DAYS_AHEAD - 1) }),
     ]);
 
     res.json({
@@ -80,6 +84,7 @@ export async function listLessons(req, res, next) {
       })),
       // The student's own 1-on-1 sessions in the same window (FSDP-54).
       privateLessons: privates,
+      closures: closures.map((c) => ({ id: c.id, date: c.date, reason: c.reason, centreName: c.centreName, allDojos: c.allDojos })),
     });
   } catch (err) {
     next(err);
@@ -92,6 +97,10 @@ export async function bookLesson(req, res, next) {
   if (!sessionId) return res.status(400).json({ message: "That lesson couldn't be found." });
 
   try {
+    const closed = await closureForSession(sessionId);
+    if (closed) {
+      return res.status(409).json({ message: closedMessage(closed.closure, closed.centre, Notices.longDate(closed.date)) });
+    }
     const result = await Lesson.bookSession(req.user.id, sessionId);
     // FSDP-53: confirmation on the website and by email. Not awaited, so a
     // slow mail server never holds up the booking.
