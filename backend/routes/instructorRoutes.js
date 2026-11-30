@@ -5,6 +5,7 @@ import {
   listClasses, getCalendar, getGradingReadiness, listUpcomingGradings, getGradingApplicants, setApplicantApproval,
   getRoster, saveAttendance, getAttendanceTrends, listOffers, acceptOffer, declineOffer,
   markPrivateLessonAttendance, requestCover, getStudentProgress, getAssessments, saveAssessment,
+  getStudentAttendance,
 } from "../controller/instructorController.js";
 import { createQr } from "../controller/checkInController.js";
 
@@ -16,6 +17,7 @@ router.get("/classes", listClasses);
 router.get("/calendar", getCalendar);
 router.get("/attendance-trends", getAttendanceTrends);
 router.get("/students/:id/progress", getStudentProgress);   // FSDP-21
+router.get("/students/:id/attendance", getStudentAttendance); // FSDP-13: by student
 router.get("/grading-readiness", getGradingReadiness);
 router.get("/gradings", listUpcomingGradings);
 router.get("/gradings/:id/applicants", getGradingApplicants);

@@ -36,6 +36,10 @@ export const acceptOffer = (offerId) => request(`/offers/${offerId}/accept`, { m
 export const declineOffer = (offerId, reason) => request(`/offers/${offerId}/decline`, { method: "POST", body: { reason } });
 export const getAttendanceTrends =() => request("/attendance-trends");
 export const getStudentProgress = (studentId) => request(`/students/${studentId}/progress`);
+// FSDP-13: one student's attendance history between two dates, a page at a time.
+// from / to are "YYYY-MM-DD", or "" for no limit on that side.
+export const getStudentAttendance = (studentId, { from = "", to = "" }, offset = 0) =>
+  request(`/students/${studentId}/attendance?${new URLSearchParams({ from, to, offset })}`);
 export const getGradingReadiness =() => request("/grading-readiness").then((d) => d.students);
 export const getUpcomingGradings = () => request("/gradings").then((d) => d.gradings);
 // FSDP-18 / FSDP-75: the examiner's candidates, and saving one assessment.

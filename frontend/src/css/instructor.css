@@ -313,6 +313,22 @@ body:has(.instructor-portal) .navbar:not(.instructor-navbar) { display: none; }
 .lesson-status-present, .lesson-status-late { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
 .lesson-status-absent { border-color: var(--accent); background: var(--bad-soft); color: var(--accent-text); }
 
+/* ---------- Attendance history (FSDP-13) ---------- */
+.history-rate { font-size: 1.2rem; font-weight: 700; }
+.history-rate.is-good { color: var(--ok); }
+.history-rate.is-low { color: var(--accent-text); }
+.history-marks { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; padding: 0; margin: 0; }
+.history-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.2rem; margin-top: 1.2rem; }
+.history-summary p { margin: 0; }
+.history-period { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+.history-period .btn[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: #fff; }
+.history-more { margin-top: 1rem; }
+.history-dates { margin-top: 1rem; }
+/* While a new range loads, the old results stay put but fade, so the page doesn't jump. */
+.history-results { transition: opacity 0.15s; overflow-anchor: none; }
+.history-results.is-loading { opacity: 0.5; pointer-events: none; }
+.history-dates input { min-width: 0; }
+
 /* ---------- Can't make it (FSDP-69) ---------- */
 .cover-box { max-width: 46rem; margin-top: 1.2rem; }
 .cover-start { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.2rem; }
@@ -358,6 +374,15 @@ button.calendar-day:hover { background: var(--surface); }
 .calendar-list { position: relative; margin-top: 2rem; scroll-margin-top: 6rem; }
 .calendar-list-title { font-size: 1.6rem; }
 .calendar-upcoming { margin: 0; font-size: 0.9rem; color: var(--muted); }
+/* FSDP-13: a day with students nobody marked shows its date on a red circle. */
+.calendar-date.has-unmarked {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.7rem; height: 1.7rem; padding: 0; border-radius: 50%;
+  background: var(--accent); color: #fff;
+}
+/* Today keeps the red circle, with a dark ring so it still stands out as today. */
+.calendar-day.is-today .calendar-date.has-unmarked { padding: 0; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
+.calendar-needs-marking { margin: 0 0 0.8rem; font-size: 0.9rem; font-weight: 600; color: var(--accent-text); }
 
 /* ---------- Grading readiness ---------- */
 /* Green and red so a met or unmet rule reads at a glance. The words and the
