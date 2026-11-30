@@ -42,7 +42,9 @@ export async function listClassesOn(instructorId, date) {
   return result.rows;
 }
 
-// The instructor's classes between two dates, for the calendar.
+// The instructor's classes between two dates, for the calendar, with how many
+// students got each attendance mark (FSDP-13) and how many booked students
+// nobody has marked yet.
 export async function listClassesBetween(instructorId, from, to) {
   const result = await pool.query(
     `SELECT cs.id, cl.title, ce.name AS centre,
@@ -51,11 +53,24 @@ export async function listClassesBetween(instructorId, from, to) {
             to_char(cs.end_time, 'HH24:MI') AS end_time,
             cs.status,${MOVED_FIELDS},
             ${ATTENDANCE_CLOSED} AS attendance_closed,
+            ((cs.session_date + cs.start_time) AT TIME ZONE 'Asia/Singapore') <= NOW() AS has_started,
             (SELECT COUNT(*)::int FROM bookings b
              WHERE b.session_id = cs.id AND b.status = 'booked') AS booked,
-            (SELECT COUNT(*)::int FROM attendance a WHERE a.session_id = cs.id) AS marked
+            marks.marked, marks.present, marks.late, marks.absent, marks.excused,
+            (SELECT COUNT(*)::int FROM bookings b
+             WHERE b.session_id = cs.id AND b.status = 'booked'
+               AND NOT EXISTS (SELECT 1 FROM attendance x
+                               WHERE x.session_id = cs.id AND x.student_id = b.student_id)) AS not_marked
      FROM class_sessions cs
      JOIN classes cl ON cl.id = cs.class_id${SESSION_DOJO_JOIN}
+     CROSS JOIN LATERAL (
+       SELECT COUNT(*)::int AS marked,
+              COUNT(*) FILTER (WHERE a.status = 'present')::int AS present,
+              COUNT(*) FILTER (WHERE a.status = 'late')::int AS late,
+              COUNT(*) FILTER (WHERE a.status = 'absent')::int AS absent,
+              COUNT(*) FILTER (WHERE a.status = 'excused')::int AS excused
+       FROM attendance a WHERE a.session_id = cs.id
+     ) marks
      WHERE cs.instructor_id = $1
        AND cs.session_date BETWEEN $2::date AND $3::date
        AND cs.status <> 'cancelled'
@@ -568,42 +583,66 @@ export async function respondToOffer(offerId, instructorId, accept, note) {
 }
 
 // ---------------------------------------------------------------------
-// Student training progress (FSDP-21)
+// Attendance history (FSDP-13): one student's lessons with this instructor
 // ---------------------------------------------------------------------
 
-// A student's most recent lessons with this instructor, newest first: group
-// classes they booked or were marked for, and private lessons that were marked.
-// status: present / late / absent / excused, or not_marked for a booked class
-// nobody marked.
-export async function listRecentLessonsWithMe(instructorId, studentId, limit = 10) {
+// A lesson counts as past once it has started.
+const CLASS_STARTED = "((cs.session_date + cs.start_time) AT TIME ZONE 'Asia/Singapore') <= NOW()";
+const PRIVATE_STARTED = "((pl.lesson_date + pl.start_time) AT TIME ZONE 'Asia/Singapore') <= NOW()";
+
+// A private lesson's status as an attendance mark. 'scheduled' after the lesson
+// has started means nobody marked it yet.
+const PRIVATE_AS_MARK = `CASE pl.status WHEN 'completed' THEN 'present'
+                                        WHEN 'no_show' THEN 'absent'
+                                        ELSE 'not_marked' END`;
+
+// One student's past lessons with this instructor between two dates (null = no
+// limit on that side): group classes they booked or were marked for, and private lessons.
+// status: present / late / absent / excused, or not_marked.
+const STUDENT_LESSONS = `
+  SELECT 'class' AS kind, cs.id, cl.title, ce.name AS centre,
+         cs.session_date AS day, cs.start_time AS starts,
+         to_char(cs.session_date, 'YYYY-MM-DD') AS lesson_date,
+         to_char(cs.start_time, 'HH24:MI') AS start_time,
+         COALESCE(a.status, 'not_marked') AS status
+  FROM class_sessions cs
+  JOIN classes cl ON cl.id = cs.class_id
+  JOIN centres ce ON ce.id = COALESCE(cs.centre_id, cl.centre_id)
+  LEFT JOIN attendance a ON a.session_id = cs.id AND a.student_id = $2
+  WHERE cs.instructor_id = $1 AND cs.status <> 'cancelled' AND ${CLASS_STARTED}
+    AND cs.session_date BETWEEN COALESCE($3::date, '-infinity'::date) AND COALESCE($4::date, 'infinity'::date)
+    AND (a.id IS NOT NULL OR EXISTS (SELECT 1 FROM bookings b
+         WHERE b.session_id = cs.id AND b.student_id = $2 AND b.status = 'booked'))
+  UNION ALL
+  SELECT 'private', pl.id, 'Private lesson', ce.name,
+         pl.lesson_date, pl.start_time,
+         to_char(pl.lesson_date, 'YYYY-MM-DD'), to_char(pl.start_time, 'HH24:MI'),
+         ${PRIVATE_AS_MARK}
+  FROM private_lessons pl
+  JOIN centres ce ON ce.id = pl.centre_id
+  WHERE pl.instructor_id = $1 AND pl.student_id = $2
+    AND pl.status IN ('scheduled', 'completed', 'no_show')
+    AND ${PRIVATE_ACCEPTED} AND ${PRIVATE_STARTED}
+    AND pl.lesson_date BETWEEN COALESCE($3::date, '-infinity'::date) AND COALESCE($4::date, 'infinity'::date)`;
+
+// A page of a student's lessons, newest first.
+export async function listStudentLessons(instructorId, studentId, from, to, limit, offset) {
   const result = await pool.query(
-    `SELECT * FROM (
-       SELECT 'class' AS kind, cs.id, cl.title, ce.name AS centre,
-              cs.session_date AS day, to_char(cs.session_date, 'YYYY-MM-DD') AS lesson_date,
-              to_char(cs.start_time, 'HH24:MI') AS start_time,
-              COALESCE(a.status, 'not_marked') AS status
-       FROM class_sessions cs
-       JOIN classes cl ON cl.id = cs.class_id
-       -- A class moved to another dojo for the day keeps its own centre_id.
-       JOIN centres ce ON ce.id = COALESCE(cs.centre_id, cl.centre_id)
-       LEFT JOIN attendance a ON a.session_id = cs.id AND a.student_id = $2
-       WHERE cs.instructor_id = $1 AND cs.status <> 'cancelled' AND cs.session_date < ${TODAY}
-         AND (a.id IS NOT NULL OR EXISTS (SELECT 1 FROM bookings b
-              WHERE b.session_id = cs.id AND b.student_id = $2 AND b.status = 'booked'))
-       UNION ALL
-       SELECT 'private', pl.id, 'Private lesson', ce.name,
-              pl.lesson_date, to_char(pl.lesson_date, 'YYYY-MM-DD'),
-              to_char(pl.start_time, 'HH24:MI'),
-              CASE pl.status WHEN 'completed' THEN 'present' ELSE 'absent' END
-       FROM private_lessons pl
-       JOIN centres ce ON ce.id = pl.centre_id
-       WHERE pl.instructor_id = $1 AND pl.student_id = $2 AND pl.status IN ('completed', 'no_show')
-     ) lessons
-     ORDER BY day DESC, start_time DESC
-     LIMIT $3`,
-    [instructorId, studentId, limit]
+    `SELECT * FROM (${STUDENT_LESSONS}) lessons
+     ORDER BY day DESC, starts DESC, id DESC
+     LIMIT $5 OFFSET $6`,
+    [instructorId, studentId, from, to, limit, offset]
   );
   return result.rows;
+}
+
+// How many of the student's lessons between two dates got each mark.
+export async function countStudentLessons(instructorId, studentId, from, to) {
+  const result = await pool.query(
+    `SELECT status, COUNT(*)::int AS count FROM (${STUDENT_LESSONS}) lessons GROUP BY status`,
+    [instructorId, studentId, from, to]
+  );
+  return Object.fromEntries(result.rows.map((r) => [r.status, r.count]));
 }
 
 // ---------------------------------------------------------------------

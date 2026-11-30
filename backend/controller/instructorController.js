@@ -165,7 +165,14 @@ export async function getCalendar(req, res, next) {
 
     res.json({
       closures: closures.map(publicClosure),
-      classes: classes.map((row) => ({ ...publicSession(row), booked: row.booked, marked: row.marked })),
+      // FSDP-13: once a class has started, what each student was marked as.
+      classes: classes.map((row) => ({
+        ...publicSession(row),
+        booked: row.booked,
+        marked: row.marked,
+        hasStarted: row.has_started,
+        attendance: markSummary(row),
+      })),
       privateLessons: privateRows.map(publicPrivateLesson),
       gradings: gradings.map((row) => ({
         id: row.id,
@@ -697,10 +704,9 @@ export async function getStudentProgress(req, res, next) {
     const studentId = parseId(req.params.id);
     if (!studentId) return res.status(404).json({ message: "Student not found." });
 
-    const [progressRows, changeRows, lessons] = await Promise.all([
+    const [progressRows, changeRows] = await Promise.all([
       Instructor.listGradingProgress(req.user.id),
       Instructor.listStudentAttendanceChange(req.user.id),
-      Instructor.listRecentLessonsWithMe(req.user.id, studentId),
     ]);
     const row = progressRows.find((r) => r.id === studentId);
     if (!row) return res.status(404).json({ message: "Student not found." });
@@ -718,14 +724,63 @@ export async function getStudentProgress(req, res, next) {
         lastAttended: change?.last_attended ?? null,
         droppedOff: change ? droppedOff(change) : false,
       },
-      recentLessons: lessons.map((lesson) => ({
-        kind: lesson.kind,
-        id: lesson.id,
-        title: lesson.title,
-        centre: lesson.centre,
-        date: lesson.lesson_date,
-        startTime: lesson.start_time,
-        status: lesson.status,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Attendance history (FSDP-13) ----------
+
+const MARKS = ["present", "late", "absent", "excused", "not_marked"];
+const HISTORY_PAGE_SIZE = 20;
+
+// Counts per mark, plus the attendance rate out of the lessons that were marked.
+function markSummary(counts) {
+  const [present, late, absent, excused, notMarked] = MARKS.map((mark) => counts[mark] ?? 0);
+  const marked = present + late + absent + excused;
+  return { present, late, absent, excused, notMarked, rate: ratePercent(present + late, marked) };
+}
+
+// GET /api/instructor/students/:id/attendance?from=YYYY-MM-DD&to=YYYY-MM-DD&offset=0
+// One student's lessons with this instructor between two dates, newest first, a
+// page at a time, plus a summary for the whole range. Leave out from for no
+// start date, or to for no end date. Only lessons this instructor taught show.
+export async function getStudentAttendance(req, res, next) {
+  try {
+    const studentId = parseId(req.params.id);
+    if (!studentId) return res.status(404).json({ message: "Student not found." });
+
+    const from = req.query.from || null;
+    const to = req.query.to || null;
+    if ((from && !isValidDate(from)) || (to && !isValidDate(to))) {
+      return res.status(400).json({ message: "Dates must be valid dates." });
+    }
+    if (from && to && from > to) {
+      return res.status(400).json({ message: "The start date must be on or before the end date." });
+    }
+    const offset = Number(req.query.offset || 0);
+    if (!Number.isInteger(offset) || offset < 0) return res.status(400).json({ message: "Offset must be 0 or more." });
+
+    // One extra row tells us whether there's another page.
+    const [rows, counts] = await Promise.all([
+      Instructor.listStudentLessons(req.user.id, studentId, from, to, HISTORY_PAGE_SIZE + 1, offset),
+      Instructor.countStudentLessons(req.user.id, studentId, from, to),
+    ]);
+
+    res.json({
+      from,
+      to,
+      summary: markSummary(counts),
+      hasMore: rows.length > HISTORY_PAGE_SIZE,
+      lessons: rows.slice(0, HISTORY_PAGE_SIZE).map((row) => ({
+        kind: row.kind,
+        id: row.id,
+        title: row.title,
+        centre: row.centre,
+        date: row.lesson_date,
+        startTime: row.start_time,
+        status: row.status,
       })),
     });
   } catch (err) {

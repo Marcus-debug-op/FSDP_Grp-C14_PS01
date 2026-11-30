@@ -36,6 +36,27 @@ const monthTitle = (month) => toDate(month).toLocaleDateString("en-SG", { month:
 const dayTitle = (date) => toDate(date).toLocaleDateString("en-SG", { weekday: "long", day: "numeric", month: "long" });
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+// The time now in Singapore as "HH:MM", to tell whether a lesson today has started.
+const singaporeClock = () => new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Singapore", hour: "2-digit", minute: "2-digit" });
+
+// FSDP-13: a lesson that has started but still has students nobody marked.
+// A private lesson stays 'scheduled' until someone marks it.
+function needsMarking(lesson, today, now, isPrivate) {
+  if (isPrivate) {
+    const started = lesson.date < today || (lesson.date === today && lesson.startTime <= now);
+    return started && lesson.status === "scheduled";
+  }
+  return lesson.hasStarted && lesson.attendance.notMarked > 0;
+}
+
+// "Present 8 · Late 1 · Absent 2", leaving out marks nobody got.
+function markLine(attendance) {
+  return [["Present", attendance.present], ["Late", attendance.late], ["Absent", attendance.absent], ["Excused", attendance.excused]]
+    .filter(([, count]) => count > 0)
+    .map(([label, count]) => `${label} ${count}`)
+    .join(" · ");
+}
+
 // Instructor calendar: a month of assigned classes and gradings. Picking a
 // day lists its classes below, and each class links to its roster.
 export default function InstructorCalendar() {
@@ -72,6 +93,9 @@ export default function InstructorCalendar() {
   const gradingsOn = (date) => calendar?.gradings.filter((item) => item.date === date) || [];
   const privatesOn = (date) => calendar?.privateLessons.filter((item) => item.date === date) || [];
   const closuresOn = (date) => calendar?.closures?.filter((item) => item.date === date) || [];
+  const now = singaporeClock();
+  const unmarkedOn = (date) => classesOn(date).some((item) => needsMarking(item, today, now, false))
+    || privatesOn(date).some((item) => needsMarking(item, today, now, true));
   const selectedClasses = classesOn(selected);
   const selectedGradings = gradingsOn(selected);
   const selectedPrivates = privatesOn(selected);
@@ -109,6 +133,7 @@ export default function InstructorCalendar() {
               const gradings = gradingsOn(date);
               const privates = privatesOn(date);
               const closed = closuresOn(date);
+              const unmarked = unmarkedOn(date);
               const count = classes.length + gradings.length + privates.length;
               // Private lessons first (there are few), then classes, up to CHIPS_PER_DAY chips.
               const lessonChips = [
@@ -119,7 +144,8 @@ export default function InstructorCalendar() {
               const label = `${dayTitle(date)}, ${plural(classes.length, "class", "classes")}`
                 + `${privates.length ? `, ${plural(privates.length, "private lesson")}` : ""}`
                 + `${gradings.length ? `, ${plural(gradings.length, "grading")}` : ""}`
-                + `${closed.length ? `, ${closed.map((c) => `${c.allDojos ? "all dojos" : c.centreName} closed`).join(", ")}` : ""}`;
+                + `${closed.length ? `, ${closed.map((c) => `${c.allDojos ? "all dojos" : c.centreName} closed`).join(", ")}` : ""}`
+                + `${unmarked ? ", students not marked" : ""}`;
 
               return (
                 <button
@@ -130,7 +156,12 @@ export default function InstructorCalendar() {
                   aria-label={label}
                   onClick={() => pickDay(date)}
                 >
-                  <span className="calendar-date">{Number(date.slice(8))}</span>
+                  <span
+                    className={`calendar-date${unmarked ? " has-unmarked" : ""}`}
+                    title={unmarked ? "Students not marked" : undefined}
+                  >
+                    {Number(date.slice(8))}
+                  </span>
                   {closed.length > 0 && (
                     <span className="calendar-chip calendar-chip-closed">{closed[0].allDojos ? "All closed" : "Dojo closed"}</span>
                   )}
@@ -180,8 +211,22 @@ export default function InstructorCalendar() {
                     <dl className="details">
                       <div><dt>Dojo</dt><dd>{item.centre}</dd></div>
                       <div><dt>Booked</dt><dd>{item.booked}</dd></div>
-                      <div><dt>Marked</dt><dd>{item.marked}</dd></div>
+                      {/* FSDP-13: once the class has started, who came instead of a bare count */}
+                      {item.hasStarted ? (
+                        <>
+                          <div><dt>Attended</dt><dd>{item.marked > 0 ? markLine(item.attendance) : "None marked yet"}</dd></div>
+                          {item.attendance.rate !== null && <div><dt>Rate</dt><dd>{item.attendance.rate}%</dd></div>}
+                        </>
+                      ) : (
+                        <div><dt>Marked</dt><dd>{item.marked}</dd></div>
+                      )}
                     </dl>
+                    {needsMarking(item, today, now, false) && (
+                      <p className="calendar-needs-marking">
+                        {plural(item.attendance.notMarked, "student")} not marked
+                        {item.attendanceClosed ? ". Attendance has closed." : ""}
+                      </p>
+                    )}
                     <MovedNote session={item} />
                     {item.date <= today ? (
                       <Link to={`/instructor/classes/${item.id}`} className="btn btn-outline btn-small">
