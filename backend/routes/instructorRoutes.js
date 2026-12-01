@@ -5,7 +5,7 @@ import {
   listClasses, getCalendar, getGradingReadiness, listUpcomingGradings, getGradingApplicants, setApplicantApproval,
   getRoster, saveAttendance, getAttendanceTrends, listOffers, acceptOffer, declineOffer,
   markPrivateLessonAttendance, requestCover, getStudentProgress, getAssessments, saveAssessment,
-  getStudentAttendance,
+  getStudentAttendance, saveAssessmentSheet,
 } from "../controller/instructorController.js";
 import { createQr } from "../controller/checkInController.js";
 
@@ -24,6 +24,7 @@ router.get("/gradings/:id/applicants", getGradingApplicants);
 router.put("/gradings/:id/applicants/:studentId/approval", setApplicantApproval);
 router.get("/gradings/:id/assessments", getAssessments);                  // FSDP-18: examiner only
 router.put("/gradings/:id/assessments/:applicationId", saveAssessment);   // FSDP-18, FSDP-75
+router.put("/gradings/:id/assessments", saveAssessmentSheet);             // grading sheet: many at once
 router.get("/sessions/:id/roster", getRoster);
 router.put("/sessions/:id/attendance", saveAttendance);
 router.post("/sessions/:id/cover-request", requestCover);   // FSDP-69: Can't make it

@@ -47,6 +47,10 @@ export const getUpcomingGradings = () => request("/gradings").then((d) => d.grad
 export const getAssessments = (gradingId) => request(`/gradings/${gradingId}/assessments`);
 export const saveAssessment = (gradingId, applicationId, body) =>
   request(`/gradings/${gradingId}/assessments/${applicationId}`, { method: "PUT", body }).then((d) => d.candidate);
+// Grading sheet: many candidates at once. body: { items: [{ applicationId, result, feedback, signature? }],
+// signature, submit }. Returns every candidate, updated.
+export const saveAssessmentSheet = (gradingId, body) =>
+  request(`/gradings/${gradingId}/assessments`, { method: "PUT", body }).then((d) => d.candidates);
 export const getGradingApplicants =(gradingId) => request(`/gradings/${gradingId}/applicants`);
 export const setApplicantApproval = (gradingId, studentId, approved) =>
   request(`/gradings/${gradingId}/applicants/${studentId}/approval`, { method: "PUT", body: { approved } });
