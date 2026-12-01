@@ -29,3 +29,13 @@
 .ci-scan-status { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #fff; }
 .ci-scan-problem { margin: 1.2rem 0; padding: 1rem 1.2rem; border-left: 4px solid var(--accent); background: #fbf3f1; text-align: left; }
 .ci-scan-problem p { margin: 0 0 0.4rem; }
+
+/* 6-digit code check-in (FSDP-113) */
+.ci-code-display { margin: 1rem 0 0; display: grid; gap: 0.2rem; }
+.ci-code-display span { color: var(--muted); font-size: 0.9rem; }
+.ci-code-display strong { font-size: 2.4rem; letter-spacing: 0.15em; font-variant-numeric: tabular-nums; color: var(--text); }
+.ci-code-form { display: grid; gap: 0.9rem; justify-items: center; margin: 1.2rem 0; }
+.ci-code-input { font: inherit; font-size: 2rem; letter-spacing: 0.4em; text-align: center; width: min(100%, 15rem); padding: 0.6rem 0.4rem 0.6rem 0.8rem; border: 1px solid #8a847c; font-variant-numeric: tabular-nums; }
+.ci-code-input:focus { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.ci-scan-card > .btn-outline { margin-top: 0.4rem; }
+.ci-link-button { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-text); text-decoration: underline; cursor: pointer; }

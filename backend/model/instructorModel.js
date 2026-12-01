@@ -792,7 +792,8 @@ export async function getAnalyticsExtras(instructorId) {
     pool.query(
       `WITH ${RECENT_ROSTER}
        SELECT COUNT(*) FILTER (WHERE status IN ('present', 'late'))::int AS attended,
-              COUNT(*) FILTER (WHERE status IN ('present', 'late') AND method = 'qr')::int AS by_qr
+              -- Students who checked themselves in: scanned the QR or typed the code (FSDP-113)
+              COUNT(*) FILTER (WHERE status IN ('present', 'late') AND method IN ('qr', 'code'))::int AS by_qr
        FROM roster`,
       [instructorId]
     ),
