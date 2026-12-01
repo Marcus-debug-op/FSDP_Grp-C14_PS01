@@ -6,6 +6,7 @@ import InstructorNavbar from "../../components/InstructorNavbar.jsx";
 import PrivateLessonCard from "../../components/PrivateLessonCard.jsx";
 import MovedNote from "../../components/MovedNote.jsx";
 import ClosureNotice from "../../components/ClosureNotice.jsx";
+import LeavePanel from "../../components/LeavePanel.jsx";
 import "../../../css/auth.css";
 import "../../../css/instructor.css";
 
@@ -65,10 +66,33 @@ export default function InstructorCalendar() {
   const [selected, setSelected] = useState(today);
   const [calendar, setCalendar] = useState(null);
   const [error, setError] = useState("");
+  // Bumped after leave is taken or cancelled, so the month reloads.
+  const [reloads, setReloads] = useState(0);
   const listRef = useRef(null);
+  // Leave mode: the day's lessons make way for the leave panel, and clicking
+  // days picks the leave dates instead (first click the start, then the end).
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [leaveDates, setLeaveDates] = useState({ from: "", to: "" });
+
+  function pickLeaveDay(date) {
+    if (date < today) return;
+    setLeaveDates(({ from, to }) => {
+      if (!from || to) return { from: date, to: "" };
+      return date < from ? { from: date, to: from } : { from, to: date };
+    });
+  }
+
+  // A day inside the leave being picked (just the first day until the last is clicked).
+  const inLeavePick = (date) => !!leaveDates.from && date >= leaveDates.from && date <= (leaveDates.to || leaveDates.from);
+
+  function closeLeave() {
+    setLeaveOpen(false);
+    setLeaveDates({ from: "", to: "" });
+  }
 
   // Picking a day scrolls down to its classes, which sit below the calendar.
   function pickDay(date) {
+    if (leaveOpen) return pickLeaveDay(date);
     setSelected(date);
     const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     listRef.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
@@ -82,7 +106,7 @@ export default function InstructorCalendar() {
       .then((data) => { if (current) setCalendar(data); })
       .catch((err) => { if (current) setError(err.message); });
     return () => { current = false; };
-  }, [month]);
+  }, [month, reloads]);
 
   function goToMonth(next) {
     setMonth(next);
@@ -93,6 +117,7 @@ export default function InstructorCalendar() {
   const gradingsOn = (date) => calendar?.gradings.filter((item) => item.date === date) || [];
   const privatesOn = (date) => calendar?.privateLessons.filter((item) => item.date === date) || [];
   const closuresOn = (date) => calendar?.closures?.filter((item) => item.date === date) || [];
+  const onLeave = (date) => calendar?.leave?.find((item) => item.startDate <= date && date <= item.endDate);
   const now = singaporeClock();
   const unmarkedOn = (date) => classesOn(date).some((item) => needsMarking(item, today, now, false))
     || privatesOn(date).some((item) => needsMarking(item, today, now, true));
@@ -133,6 +158,7 @@ export default function InstructorCalendar() {
               const gradings = gradingsOn(date);
               const privates = privatesOn(date);
               const closed = closuresOn(date);
+              const leave = onLeave(date);
               const unmarked = unmarkedOn(date);
               const count = classes.length + gradings.length + privates.length;
               // Private lessons first (there are few), then classes, up to CHIPS_PER_DAY chips.
@@ -145,14 +171,17 @@ export default function InstructorCalendar() {
                 + `${privates.length ? `, ${plural(privates.length, "private lesson")}` : ""}`
                 + `${gradings.length ? `, ${plural(gradings.length, "grading")}` : ""}`
                 + `${closed.length ? `, ${closed.map((c) => `${c.allDojos ? "all dojos" : c.centreName} closed`).join(", ")}` : ""}`
-                + `${unmarked ? ", students not marked" : ""}`;
+                + `${unmarked ? ", students not marked" : ""}`
+                + `${leave ? ", you're on leave" : ""}`;
 
               return (
                 <button
                   type="button"
                   key={date}
-                  className={`calendar-day${date === today ? " is-today" : ""}${date === selected ? " is-selected" : ""}`}
-                  aria-pressed={date === selected}
+                  className={`calendar-day${date === today ? " is-today" : ""}`
+                    + `${leaveOpen ? (inLeavePick(date) ? " is-leave-pick" : "") : date === selected ? " is-selected" : ""}`
+                    + `${leaveOpen && date < today ? " is-past" : ""}`}
+                  aria-pressed={leaveOpen ? inLeavePick(date) : date === selected}
                   aria-label={label}
                   onClick={() => pickDay(date)}
                 >
@@ -162,6 +191,7 @@ export default function InstructorCalendar() {
                   >
                     {Number(date.slice(8))}
                   </span>
+                  {leave && <span className="calendar-chip calendar-chip-leave">On leave</span>}
                   {closed.length > 0 && (
                     <span className="calendar-chip calendar-chip-closed">{closed[0].allDojos ? "All closed" : "Dojo closed"}</span>
                   )}
@@ -176,12 +206,33 @@ export default function InstructorCalendar() {
             })}
           </div>
 
-          <p className="calendar-hint">Pick a day to see its classes below.</p>
+          <div className="calendar-foot">
+            <p className="calendar-hint">
+              {leaveOpen ? "Click the first and last day of your leave on the calendar." : "Pick a day to see its classes below."}
+            </p>
+            {!leaveOpen && <LeavePanel open={false} onOpen={() => setLeaveOpen(true)} dates={leaveDates} />}
+          </div>
 
+          {leaveOpen ? (
+            <div ref={listRef}>
+              <LeavePanel
+                open
+                onClose={closeLeave}
+                dates={leaveDates}
+                onDatesChange={setLeaveDates}
+                onChange={() => setReloads((n) => n + 1)}
+              />
+            </div>
+          ) : (
           <div className="calendar-list" ref={listRef}>
             <h2 className="calendar-list-title">{dayTitle(selected)}</h2>
 
             <ClosureNotice closures={closuresOn(selected)} title="Closed on this day" note="Classes at these dojos are cancelled." />
+            {onLeave(selected) && (
+              <p className="notice leave-day-note">
+                You're on leave this day{onLeave(selected).reason ? ` (${onLeave(selected).reason})` : ""}. Classes still listed are waiting for cover.
+              </p>
+            )}
 
             {calendar && nothingSelected && (
               <p className="notice">Nothing is assigned to you on this day.</p>
@@ -246,6 +297,7 @@ export default function InstructorCalendar() {
               </div>
             )}
           </div>
+          )}
         </div>
       </section>
     </div>

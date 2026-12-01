@@ -35,7 +35,12 @@ export const getOffers =() => request("/offers").then((d) => d.offers);
 export const acceptOffer = (offerId) => request(`/offers/${offerId}/accept`, { method: "POST" });
 export const declineOffer = (offerId, reason) => request(`/offers/${offerId}/decline`, { method: "POST", body: { reason } });
 export const getAttendanceTrends =() => request("/attendance-trends");
-export const getStudentProgress = (studentId) => request(`/students/${studentId}/progress`);
+// Instructor leave: what it would affect, take it, list it, cancel it.
+export const getLeave = () => request("/leave");
+export const previewLeave = (from, to) => request(`/leave/preview?${new URLSearchParams({ from, to })}`);
+export const takeLeave = (body) => request("/leave", { method: "POST", body });
+export const cancelLeave = (leaveId) => request(`/leave/${leaveId}`, { method: "DELETE" });
+export const getStudentProgress =(studentId) => request(`/students/${studentId}/progress`);
 // FSDP-13: one student's attendance history between two dates, a page at a time.
 // from / to are "YYYY-MM-DD", or "" for no limit on that side.
 export const getStudentAttendance = (studentId, { from = "", to = "" }, offset = 0) =>

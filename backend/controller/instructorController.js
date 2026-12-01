@@ -156,15 +156,17 @@ export async function getCalendar(req, res, next) {
     const from = `${month}-01`;
     const to = `${month}-${String(lastDay).padStart(2, "0")}`;
 
-    const [classes, gradings, privateRows, closures] = await Promise.all([
+    const [classes, gradings, privateRows, closures, leaveRows] = await Promise.all([
       Instructor.listClassesBetween(req.user.id, from, to),
       Instructor.listGradingsBetween(req.user.id, from, to),
       Instructor.listPrivateLessonsBetween(req.user.id, from, to),
       listClosures({ from, to }),
+      Instructor.listLeaveBetween(req.user.id, from, to),
     ]);
 
     res.json({
       closures: closures.map(publicClosure),
+      leave: leaveRows.map(publicLeave),
       // FSDP-13: once a class has started, what each student was marked as.
       classes: classes.map((row) => ({
         ...publicSession(row),
@@ -687,6 +689,184 @@ export async function requestCover(req, res, next) {
 
     const updated = await Instructor.findSession(session.id, req.user.id);
     res.status(201).json({ session: publicRosterSession(updated) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Instructor leave (migration 019) ----------
+
+const MAX_LEAVE_DAYS = 92; // about 3 months; longer absences go through the admin
+const MAX_LEAVE_REASON = 300;
+
+function publicLeave(row) {
+  return {
+    id: row.id,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    reason: row.reason,
+    hasStarted: row.has_started,
+    waitingForCover: row.waiting,
+    covered: row.covered,
+  };
+}
+
+// "Wed 10 Dec" or "Wed 10 Dec to Sat 20 Dec".
+const leaveRange = (from, to) => (from === to ? longDate(from) : `${longDate(from)} to ${longDate(to)}`);
+
+// Checks ?from= and ?to= (or the body's). Returns { from, to } or sends a 400.
+function readLeaveDates(source, res) {
+  const { from, to } = source || {};
+  if (!isValidDate(from) || !isValidDate(to)) {
+    res.status(400).json({ message: "Pick a start and an end date." });
+    return null;
+  }
+  if (from < singaporeToday()) {
+    res.status(400).json({ message: "Leave can't start in the past." });
+    return null;
+  }
+  if (to < from) {
+    res.status(400).json({ message: "The end date must be on or after the start date." });
+    return null;
+  }
+  if ((Date.parse(to) - Date.parse(from)) / 86_400_000 + 1 > MAX_LEAVE_DAYS) {
+    res.status(400).json({ message: "Leave can be up to 3 months at a time. For longer, please speak to the admin." });
+    return null;
+  }
+  return { from, to };
+}
+
+function previewClass(row) {
+  return {
+    ...publicSession(row),
+    // cover: "will_ask" (gets a cover request), "already_asked", or "too_late"
+    // (less than 12 hours away, so the instructor must call the dojo).
+    cover: row.cover_open ? "already_asked" : row.can_request_cover ? "will_ask" : "too_late",
+  };
+}
+
+// GET /api/instructor/leave  Leave that hasn't ended yet.
+export async function listLeave(req, res, next) {
+  try {
+    res.json({ leave: (await Instructor.listLeave(req.user.id)).map(publicLeave), coverNoticeHours: Instructor.COVER_NOTICE_HOURS });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// GET /api/instructor/leave/preview?from=YYYY-MM-DD&to=YYYY-MM-DD
+// What taking leave on those dates would affect, before the instructor confirms.
+export async function previewLeave(req, res, next) {
+  try {
+    const dates = readLeaveDates(req.query, res);
+    if (!dates) return;
+    const [overlap, preview] = await Promise.all([
+      Instructor.findOverlappingLeave(req.user.id, dates.from, dates.to),
+      Instructor.previewLeave(req.user.id, dates.from, dates.to),
+    ]);
+    res.json({
+      ...dates,
+      overlap: overlap ? { startDate: overlap.start_date, endDate: overlap.end_date } : null,
+      classes: preview.classes.map(previewClass),
+      privateLessons: preview.privateLessons.map(publicPrivateLesson),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// One notice to each admin for the whole leave, not one per class.
+async function tellAdminsAboutLeave(instructorName, dates, reason, classes, privateLessons) {
+  const range = leaveRange(dates.from, dates.to);
+  const lessonLine = (l) => `${longDate(l.session_date ?? l.lesson_date)}, ${clock(l.start_time)}: ${l.title ?? `Private lesson with ${l.student_name}`} at ${l.centre}`;
+  const needCover = classes.filter((c) => c.requested);
+  const tooLate = classes.filter((c) => !c.requested);
+  const summary = [
+    needCover.length ? `${needCover.length} ${needCover.length === 1 ? "class needs" : "classes need"} cover` : null,
+    privateLessons.length ? `${privateLessons.length} private ${privateLessons.length === 1 ? "lesson" : "lessons"} to sort out` : null,
+    tooLate.length ? `${tooLate.length} too close to ask for cover online` : null,
+  ].filter(Boolean).join(", ") || "no lessons affected";
+
+  // Each email paragraph is its own <p>, so every lesson gets its own line.
+  const section = (heading, list) => (list.length ? [heading, ...list.map((l) => `• ${lessonLine(l)}`)] : []);
+  const paragraphs = [
+    `${instructorName} is on leave ${range}${reason ? ` (${reason})` : ""}.`,
+    ...section("Cover requests sent for:", needCover),
+    ...section(`Less than ${Instructor.COVER_NOTICE_HOURS} hours away, so not asked online. Please sort these out directly:`, tooLate),
+    ...section("Private lessons in this time (offer them to someone else or reschedule):", privateLessons),
+  ];
+
+  const adminIds = await Instructor.listAdminIds();
+  await Promise.all(adminIds.map((adminId) => notify({
+    userId: adminId,
+    type: "cover_request",
+    title: `${instructorName} on leave ${range}`,
+    body: `${instructorName} is on leave ${range}: ${summary}.`,
+    dedupeKey: `leave:${dates.leaveId}:${adminId}`,
+    email: {
+      subject: `${instructorName} on leave ${range}`,
+      paragraphs,
+      button: { label: "Open Cover Requests", path: "/admin/cover-requests" },
+    },
+  })));
+}
+
+// POST /api/instructor/leave   body: { from, to, reason? }
+// Takes the leave and asks for cover for every class in it at once.
+export async function takeLeave(req, res, next) {
+  try {
+    const dates = readLeaveDates(req.body, res);
+    if (!dates) return;
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+    if (reason.length > MAX_LEAVE_REASON) {
+      return res.status(400).json({ message: `Please keep the reason under ${MAX_LEAVE_REASON} characters.` });
+    }
+
+    // What was on before, so the notice can say what got asked and what didn't.
+    const before = await Instructor.previewLeave(req.user.id, dates.from, dates.to);
+    const saved = await Instructor.createLeave(req.user.id, dates.from, dates.to, reason || null);
+    if (saved.error === "overlap") {
+      return res.status(409).json({ message: "You already have leave on some of these days. Cancel it first, or pick other dates." });
+    }
+
+    const requestedSessions = new Set(saved.requests.map((r) => r.session_id));
+    const classes = before.classes
+      .filter((c) => !c.cover_open)
+      .map((c) => ({ ...c, requested: requestedSessions.has(c.id) }));
+    const instructorName = await Instructor.findUserName(req.user.id);
+    await tellAdminsAboutLeave(instructorName, { ...dates, leaveId: saved.leaveId }, reason, classes, before.privateLessons);
+
+    res.status(201).json({
+      coverRequested: saved.requests.length,
+      leave: (await Instructor.listLeave(req.user.id)).map(publicLeave),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// DELETE /api/instructor/leave/:id
+// Cancels leave. Classes nobody has agreed to cover yet come back to the
+// instructor; ones already covered stay with whoever took them.
+export async function cancelLeave(req, res, next) {
+  try {
+    const leaveId = parseId(req.params.id);
+    const result = leaveId && (await Instructor.cancelLeave(leaveId, req.user.id));
+    if (!result) return res.status(404).json({ message: "Leave not found, or it has already ended or been cancelled." });
+
+    if (result.withdrawn > 0) {
+      const instructorName = await Instructor.findUserName(req.user.id);
+      const adminIds = await Instructor.listAdminIds();
+      await Promise.all(adminIds.map((adminId) => notify({
+        userId: adminId,
+        type: "cover_request",
+        title: `${instructorName} cancelled their leave`,
+        body: `${instructorName} is back. ${result.withdrawn} cover ${result.withdrawn === 1 ? "request was" : "requests were"} withdrawn, so they're teaching those classes again.`,
+        dedupeKey: `leave-cancelled:${leaveId}:${adminId}`,
+      })));
+    }
+
+    res.json({ withdrawn: result.withdrawn, leave: (await Instructor.listLeave(req.user.id)).map(publicLeave) });
   } catch (err) {
     next(err);
   }

@@ -416,6 +416,193 @@ export async function findUserName(userId) {
   return result.rows[0]?.full_name ?? "An instructor";
 }
 
+// ---------------------------------------------------------------------
+// Instructor leave (migration 019). The instructor marks a date range they
+// can't work, and every group class they teach in it gets a cover request at
+// once (the same rows "Can't make it" makes, so the 12-hour rule still holds).
+// ---------------------------------------------------------------------
+
+// Leave that hasn't ended yet, soonest first, with how its cover is going.
+// A cover request belongs to a leave when it's for one of the instructor's
+// classes in the range and was made when the leave was taken or after.
+const LEAVE_COVER = `
+  FROM cover_requests cr
+  JOIN class_sessions cs ON cs.id = cr.session_id
+  WHERE cr.instructor_id = l.instructor_id
+    AND cs.session_date BETWEEN l.start_date AND l.end_date
+    AND cr.requested_at >= l.created_at`;
+
+export async function listLeave(instructorId) {
+  const result = await pool.query(
+    `SELECT l.id, to_char(l.start_date, 'YYYY-MM-DD') AS start_date, to_char(l.end_date, 'YYYY-MM-DD') AS end_date,
+            l.reason, l.start_date <= ${TODAY} AS has_started,
+            (SELECT COUNT(*)::int ${LEAVE_COVER} AND cr.status = 'open') AS waiting,
+            (SELECT COUNT(*)::int ${LEAVE_COVER} AND cr.status = 'covered') AS covered
+     FROM instructor_leave l
+     WHERE l.instructor_id = $1 AND l.cancelled_at IS NULL AND l.end_date >= ${TODAY}
+     ORDER BY l.start_date`,
+    [instructorId]
+  );
+  return result.rows;
+}
+
+// The instructor's leave days between two dates, for the calendar.
+export async function listLeaveBetween(instructorId, from, to) {
+  const result = await pool.query(
+    `SELECT id, to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date, reason
+     FROM instructor_leave
+     WHERE instructor_id = $1 AND cancelled_at IS NULL
+       AND start_date <= $3::date AND end_date >= $2::date
+     ORDER BY start_date`,
+    [instructorId, from, to]
+  );
+  return result.rows;
+}
+
+// Leave already taken that overlaps the range, if any.
+export async function findOverlappingLeave(instructorId, from, to) {
+  const result = await pool.query(
+    `SELECT to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date
+     FROM instructor_leave
+     WHERE instructor_id = $1 AND cancelled_at IS NULL
+       AND start_date <= $3::date AND end_date >= $2::date
+     LIMIT 1`,
+    [instructorId, from, to]
+  );
+  return result.rows[0] ?? null;
+}
+
+// What taking leave would affect: the instructor's group classes in the range
+// that haven't started (with whether cover can still be asked, or already has
+// been), and their accepted private lessons, which the admin handles.
+export async function previewLeave(instructorId, from, to) {
+  const [classes, privates] = await Promise.all([
+    pool.query(
+      `SELECT cs.id, cl.title, ce.name AS centre,
+              to_char(cs.session_date, 'YYYY-MM-DD') AS session_date,
+              to_char(cs.start_time, 'HH24:MI') AS start_time,
+              to_char(cs.end_time, 'HH24:MI') AS end_time,
+              ${COVER_STILL_ALLOWED} AS can_request_cover,
+              EXISTS (SELECT 1 FROM cover_requests cr
+                      WHERE cr.session_id = cs.id AND cr.status = 'open') AS cover_open
+       FROM class_sessions cs
+       JOIN classes cl ON cl.id = cs.class_id${SESSION_DOJO_JOIN}
+       WHERE cs.instructor_id = $1 AND cs.status = 'scheduled'
+         AND cs.session_date BETWEEN $2::date AND $3::date
+         AND ((cs.session_date + cs.start_time) AT TIME ZONE 'Asia/Singapore') > NOW()
+       ORDER BY cs.session_date, cs.start_time, cs.id`,
+      [instructorId, from, to]
+    ),
+    pool.query(
+      `SELECT ${PRIVATE_LESSON_FIELDS}
+       FROM private_lessons pl
+       JOIN users st ON st.id = pl.student_id
+       JOIN centres ce ON ce.id = pl.centre_id
+       WHERE pl.instructor_id = $1 AND pl.status = 'scheduled'
+         AND pl.lesson_date BETWEEN $2::date AND $3::date
+         AND ((pl.lesson_date + pl.start_time) AT TIME ZONE 'Asia/Singapore') > NOW()
+         AND ${PRIVATE_ACCEPTED}
+       ORDER BY pl.lesson_date, pl.start_time`,
+      [instructorId, from, to]
+    ),
+  ]);
+  return { classes: classes.rows, privateLessons: privates.rows };
+}
+
+// Saves the leave and asks for cover for every class in it that's still far
+// enough away and not already waiting for cover. All in one go, or nothing.
+// Returns the leave id and the new cover requests' ids and sessions.
+export async function createLeave(instructorId, from, to, reason) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // One leave at a time per instructor, so two quick clicks can't overlap.
+    await client.query("SELECT pg_advisory_xact_lock(7019, $1)", [instructorId]);
+    const overlap = await client.query(
+      `SELECT 1 FROM instructor_leave
+       WHERE instructor_id = $1 AND cancelled_at IS NULL AND start_date <= $3::date AND end_date >= $2::date`,
+      [instructorId, from, to]
+    );
+    if (overlap.rowCount > 0) {
+      await client.query("ROLLBACK");
+      return { error: "overlap" };
+    }
+
+    const leave = await client.query(
+      `INSERT INTO instructor_leave (instructor_id, start_date, end_date, reason)
+       VALUES ($1, $2, $3, $4) RETURNING id`,
+      [instructorId, from, to, reason]
+    );
+    const requests = await client.query(
+      `INSERT INTO cover_requests (session_id, instructor_id, reason)
+       SELECT cs.id, $1, $4
+       FROM class_sessions cs
+       WHERE cs.instructor_id = $1 AND cs.status = 'scheduled'
+         AND cs.session_date BETWEEN $2::date AND $3::date
+         AND ${COVER_STILL_ALLOWED}
+       ON CONFLICT DO NOTHING
+       RETURNING id, session_id`,
+      [instructorId, from, to, reason ? `On leave: ${reason}` : "On leave"]
+    );
+    await client.query("COMMIT");
+    return { leaveId: leave.rows[0].id, requests: requests.rows };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Cancels the instructor's own leave. Cover requests from it that nobody has
+// taken yet are withdrawn (with any offer still waiting for an answer), so the
+// instructor teaches those classes again. Classes someone already agreed to
+// cover stay with them. Returns how many were withdrawn, or null if the leave
+// isn't theirs or was already cancelled.
+export async function cancelLeave(leaveId, instructorId) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const leave = await client.query(
+      `UPDATE instructor_leave l SET cancelled_at = NOW()
+       WHERE l.id = $1 AND l.instructor_id = $2 AND l.cancelled_at IS NULL AND l.end_date >= ${TODAY}
+       RETURNING l.id, to_char(l.start_date, 'YYYY-MM-DD') AS start_date,
+                 to_char(l.end_date, 'YYYY-MM-DD') AS end_date, l.created_at`,
+      [leaveId, instructorId]
+    );
+    if (leave.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    const { start_date: start, end_date: end, created_at: createdAt } = leave.rows[0];
+    const withdrawn = await client.query(
+      `WITH open_requests AS (
+         SELECT cr.id, cr.session_id
+         FROM cover_requests cr
+         JOIN class_sessions cs ON cs.id = cr.session_id
+         WHERE cr.instructor_id = $1 AND cr.status = 'open'
+           AND cs.session_date BETWEEN $2::date AND $3::date
+           AND cr.requested_at >= $4::timestamptz
+       ),
+       offers AS (
+         UPDATE lesson_offers SET status = 'withdrawn', responded_at = NOW()
+         WHERE status = 'pending' AND session_id IN (SELECT session_id FROM open_requests)
+       )
+       UPDATE cover_requests SET status = 'cancelled', resolved_at = NOW(), resolved_by = $1
+       WHERE id IN (SELECT id FROM open_requests)
+       RETURNING id`,
+      [instructorId, start, end, createdAt]
+    );
+    await client.query("COMMIT");
+    return { withdrawn: withdrawn.rowCount };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 // One session, only if this instructor teaches it.
 export async function findSession(sessionId, instructorId) {
   const result = await pool.query(
