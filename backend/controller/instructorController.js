@@ -851,51 +851,118 @@ export async function getAssessments(req, res, next) {
   }
 }
 
-// PUT /api/instructor/gradings/:id/assessments/:applicationId
+const MAX_SHEET_ITEMS = 500;
+const SAVE_ERRORS = {
+  not_candidate: [404, (name) => `${name} isn't an approved candidate in this grading.`],
+  submitted: [409, (name) => `${name}'s assessment has already been submitted, so it can't be changed.`],
+};
+
+// Checks one candidate's assessment from the request. Returns a cleaned-up copy,
+// or { problem } in words for the examiner. A draft can be half-done.
+// Submitting needs Pass or Fail, a signature, and feedback when it's a Fail
+// (feedback on a Pass is optional, so a big grading goes quickly).
+function cleanAssessment(raw, submit) {
+  const result = raw.result ?? null;
+  const feedback = typeof raw.feedback === "string" && raw.feedback.trim() ? raw.feedback.trim() : null;
+  const signature = typeof raw.signature === "string" && raw.signature ? raw.signature : null;
+
+  if (result !== null && result !== "pass" && result !== "fail") return { problem: "Result must be Pass or Fail." };
+  if (feedback && feedback.length > MAX_FEEDBACK_LENGTH) {
+    return { problem: `Please keep feedback under ${MAX_FEEDBACK_LENGTH} characters.` };
+  }
+  if (signature && (!signature.startsWith(SIGNATURE_PREFIX) || signature.length > MAX_SIGNATURE_LENGTH)) {
+    return { problem: "The signature couldn't be read. Please clear it and sign again." };
+  }
+  if (submit) {
+    if (!result) return { problem: "Choose Pass or Fail before submitting." };
+    if (result === "fail" && (!feedback || feedback.length < 3)) return { problem: "Add feedback for a Fail before submitting." };
+    if (!signature) return { problem: "Sign the assessment before submitting." };
+  }
+  return { result, feedback, signature, submit };
+}
+
+// The grading, if this instructor is its examiner and assessing is open now.
+async function findAssessableGrading(req, res) {
+  const grading = await findExaminedGrading(req, res);
+  if (!grading) return null;
+  if (!canAssess(grading)) {
+    res.status(400).json({
+      message: grading.status === "cancelled" ? "This grading was cancelled." : "Assessments open on the grading day.",
+    });
+    return null;
+  }
+  return grading;
+}
+
+// Saves the items, or sends the error. Returns the updated candidate rows.
+async function saveAndList(res, grading, examinerId, items) {
+  const saved = await Instructor.saveAssessments(grading.id, examinerId, items);
+  const rows = await Instructor.listCandidates(grading.id);
+  if (saved.error) {
+    const name = rows.find((r) => r.application_id === saved.applicationId)?.full_name ?? "This candidate";
+    const [code, message] = SAVE_ERRORS[saved.error];
+    res.status(code).json({ message: message(name) });
+    return null;
+  }
+  return rows;
+}
+
+// PUT /api/instructor/gradings/:id/assessments/:applicationId  (the 1-on-1 form)
 // Body: { result: "pass" | "fail" | null, feedback, signature (PNG data URL) | null, submit: boolean }
-// A draft can be saved half-done. Submitting needs a result, feedback and a
-// signature, and locks the assessment.
 export async function saveAssessment(req, res, next) {
   try {
-    const grading = await findExaminedGrading(req, res);
+    const grading = await findAssessableGrading(req, res);
     if (!grading) return;
-    if (!canAssess(grading)) {
-      return res.status(400).json({
-        message: grading.status === "cancelled" ? "This grading was cancelled." : "Assessments open on the grading day.",
-      });
-    }
 
     const applicationId = parseId(req.params.applicationId);
+    if (!applicationId) return res.status(404).json({ message: "Candidate not found." });
+    const body = req.body || {};
+    const item = cleanAssessment(body, body.submit === true);
+    if (item.problem) return res.status(400).json({ message: item.problem });
+
+    const rows = await saveAndList(res, grading, req.user.id, [{ ...item, applicationId }]);
+    if (!rows) return;
+    res.json({ candidate: publicCandidate(rows.find((r) => r.application_id === applicationId)) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// PUT /api/instructor/gradings/:id/assessments  (the grading sheet, for big gradings)
+// Body: { items: [{ applicationId, result, feedback, signature? }], signature, submit }
+// Saves many candidates at once: drafts as the examiner clicks through the
+// sheet, then one signature to submit everyone graded. All save or none do.
+// An item's own signature (a draft signed on the 1-on-1 form) wins over the shared one.
+export async function saveAssessmentSheet(req, res, next) {
+  try {
+    const grading = await findAssessableGrading(req, res);
+    if (!grading) return;
+
     const body = req.body || {};
     const submit = body.submit === true;
-    const result = body.result ?? null;
-    const feedback = typeof body.feedback === "string" && body.feedback.trim() ? body.feedback.trim() : null;
-    const signature = typeof body.signature === "string" && body.signature ? body.signature : null;
-
-    if (!applicationId) return res.status(404).json({ message: "Candidate not found." });
-    if (result !== null && result !== "pass" && result !== "fail") {
-      return res.status(400).json({ message: "Result must be Pass or Fail." });
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+      return res.status(400).json({ message: "Grade at least one candidate first." });
     }
-    if (feedback && feedback.length > MAX_FEEDBACK_LENGTH) {
-      return res.status(400).json({ message: `Please keep feedback under ${MAX_FEEDBACK_LENGTH} characters.` });
-    }
-    if (signature && (!signature.startsWith(SIGNATURE_PREFIX) || signature.length > MAX_SIGNATURE_LENGTH)) {
-      return res.status(400).json({ message: "The signature couldn't be read. Please clear it and sign again." });
-    }
-    if (submit) {
-      if (!result) return res.status(400).json({ message: "Choose Pass or Fail before submitting." });
-      if (!feedback || feedback.length < 3) return res.status(400).json({ message: "Add some feedback before submitting." });
-      if (!signature) return res.status(400).json({ message: "Sign the assessment before submitting." });
+    if (body.items.length > MAX_SHEET_ITEMS) {
+      return res.status(400).json({ message: `Save at most ${MAX_SHEET_ITEMS} candidates at a time.` });
     }
 
-    const saved = await Instructor.saveAssessment(grading.id, applicationId, req.user.id, { result, feedback, signature, submit });
-    if (saved.error === "not_candidate") return res.status(404).json({ message: "Candidate not found." });
-    if (saved.error === "submitted") {
-      return res.status(409).json({ message: "This assessment has already been submitted, so it can't be changed." });
+    const rows = await Instructor.listCandidates(grading.id);
+    const nameOf = (id) => rows.find((r) => r.application_id === id)?.full_name ?? "A candidate";
+    const items = [];
+    const seen = new Set();
+    for (const raw of body.items) {
+      const applicationId = parseId(raw?.applicationId);
+      if (!applicationId || seen.has(applicationId)) return res.status(400).json({ message: "Each candidate can only be listed once." });
+      seen.add(applicationId);
+      const item = cleanAssessment({ ...raw, signature: raw.signature || body.signature }, submit);
+      if (item.problem) return res.status(400).json({ message: `${nameOf(applicationId)}: ${item.problem}` });
+      items.push({ ...item, applicationId });
     }
 
-    const row = (await Instructor.listCandidates(grading.id)).find((r) => r.application_id === applicationId);
-    res.json({ candidate: publicCandidate(row) });
+    const updated = await saveAndList(res, grading, req.user.id, items);
+    if (!updated) return;
+    res.json({ candidates: updated.map(publicCandidate) });
   } catch (err) {
     next(err);
   }

@@ -712,48 +712,55 @@ export async function listCandidates(gradingId, { approvedOnly = true } = {}) {
   return result.rows;
 }
 
-// Saves the examiner's assessment of one candidate as a draft, or signs and
-// submits it. Returns { ok: true } or { error } when it can't be saved:
+// Saves one candidate's assessment inside an open transaction: a draft, or
+// signed and submitted. Returns null when saved, or why it couldn't be:
 //   not_candidate - not an approved application in this grading
 //   submitted     - already submitted, so it's locked
-export async function saveAssessment(gradingId, applicationId, examinerId, { result, feedback, signature, submit }) {
+async function saveOneAssessment(client, gradingId, applicationId, examinerId, { result, feedback, signature, submit }) {
+  const application = await client.query(
+    `SELECT ga.id,
+            (EXTRACT(YEAR FROM age(gs.grading_date, sp.belt_awarded_on)) * 12
+             + EXTRACT(MONTH FROM age(gs.grading_date, sp.belt_awarded_on)))::int AS months_at_belt
+     FROM grading_applications ga
+     JOIN grading_sessions gs ON gs.id = ga.grading_session_id
+     LEFT JOIN student_profiles sp ON sp.user_id = ga.student_id
+     WHERE ga.id = $1 AND ga.grading_session_id = $2
+       AND ga.instructor_approved_at IS NOT NULL AND ${LIVE_APPLICATION}
+     FOR UPDATE OF ga`,
+    [applicationId, gradingId]
+  );
+  if (application.rowCount === 0) return "not_candidate";
+
+  // ON CONFLICT ... WHERE: a submitted assessment is never overwritten.
+  const saved = await client.query(
+    `INSERT INTO grading_assessments
+       (application_id, instructor_id, result, months_at_rank, feedback, signature_data, signed_at, status)
+     VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN NOW() END, CASE WHEN $7 THEN 'submitted' ELSE 'draft' END)
+     ON CONFLICT (application_id) DO UPDATE
+       SET instructor_id = EXCLUDED.instructor_id, result = EXCLUDED.result,
+           months_at_rank = EXCLUDED.months_at_rank, feedback = EXCLUDED.feedback,
+           signature_data = EXCLUDED.signature_data, signed_at = EXCLUDED.signed_at,
+           status = EXCLUDED.status, updated_at = NOW()
+       WHERE grading_assessments.status = 'draft'
+     RETURNING id`,
+    [applicationId, examinerId, result, application.rows[0].months_at_belt, feedback, signature, submit]
+  );
+  return saved.rowCount === 0 ? "submitted" : null;
+}
+
+// Saves the examiner's assessments of several candidates together (one, from
+// the 1-on-1 form, or many, from the grading sheet). All are saved or none are.
+// Returns { ok: true }, or { error, applicationId } for the first that failed.
+export async function saveAssessments(gradingId, examinerId, items) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const application = await client.query(
-      `SELECT ga.id,
-              (EXTRACT(YEAR FROM age(gs.grading_date, sp.belt_awarded_on)) * 12
-               + EXTRACT(MONTH FROM age(gs.grading_date, sp.belt_awarded_on)))::int AS months_at_belt
-       FROM grading_applications ga
-       JOIN grading_sessions gs ON gs.id = ga.grading_session_id
-       LEFT JOIN student_profiles sp ON sp.user_id = ga.student_id
-       WHERE ga.id = $1 AND ga.grading_session_id = $2
-         AND ga.instructor_approved_at IS NOT NULL AND ${LIVE_APPLICATION}
-       FOR UPDATE OF ga`,
-      [applicationId, gradingId]
-    );
-    if (application.rowCount === 0) {
-      await client.query("ROLLBACK");
-      return { error: "not_candidate" };
-    }
-
-    // ON CONFLICT ... WHERE: a submitted assessment is never overwritten.
-    const saved = await client.query(
-      `INSERT INTO grading_assessments
-         (application_id, instructor_id, result, months_at_rank, feedback, signature_data, signed_at, status)
-       VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN NOW() END, CASE WHEN $7 THEN 'submitted' ELSE 'draft' END)
-       ON CONFLICT (application_id) DO UPDATE
-         SET instructor_id = EXCLUDED.instructor_id, result = EXCLUDED.result,
-             months_at_rank = EXCLUDED.months_at_rank, feedback = EXCLUDED.feedback,
-             signature_data = EXCLUDED.signature_data, signed_at = EXCLUDED.signed_at,
-             status = EXCLUDED.status, updated_at = NOW()
-         WHERE grading_assessments.status = 'draft'
-       RETURNING id`,
-      [applicationId, examinerId, result, application.rows[0].months_at_belt, feedback, signature, submit]
-    );
-    if (saved.rowCount === 0) {
-      await client.query("ROLLBACK");
-      return { error: "submitted" };
+    for (const item of items) {
+      const error = await saveOneAssessment(client, gradingId, item.applicationId, examinerId, item);
+      if (error) {
+        await client.query("ROLLBACK");
+        return { error, applicationId: item.applicationId };
+      }
     }
     await client.query("COMMIT");
     return { ok: true };
@@ -764,6 +771,10 @@ export async function saveAssessment(gradingId, applicationId, examinerId, { res
     client.release();
   }
 }
+
+// One candidate's assessment (the 1-on-1 form).
+export const saveAssessment = (gradingId, applicationId, examinerId, data) =>
+  saveAssessments(gradingId, examinerId, [{ ...data, applicationId }]);
 
 // ---------------------------------------------------------------------
 // More analytics for the Analytics page (FSDP-71)
