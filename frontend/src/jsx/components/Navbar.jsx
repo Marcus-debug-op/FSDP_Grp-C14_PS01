@@ -40,8 +40,9 @@ const studentLinks = [
 ];
 
 const studentMenuLinks = [
-  { to: "/grading", label: "Grading" },
   { to: "/belt-progress", label: "My Belt" },
+  { to: "/grading", label: "Grading" },
+  { to: "/grading/results", label: "Results" },
 ];
 
 export default function Navbar() {

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import ProgressLayout, { Bar } from "../../components/student/ProgressLayout.jsx";
 import { getEligibility, applyForGrading, getMyApplications } from "../../../js/services/gradingService.js";
 import { colourHex, formatDate } from "../../../js/utils/beltFormat.js";
 import "../../../css/grading.css";
+import "../../../css/grading-results.css"; // FSDP-106: results link in the tracker
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -337,11 +338,10 @@ function ApplyPanel({ session, hasLiveApplication, canApply, fee, eligible, next
   return reason ? <p className="grad-apply-note">{reason}</p> : null;
 }
 
-// the application status tracker. Draws the whole four-step journey
-// from `steps`, with every step up to the one reached marked done and the
-// reached one called out. Dates come from the application where the data has
-// one for that step. Grading results are out of scope, so the furthest this
-// ever shows is "Submitted for processing".
+// the application status tracker. Draws the whole journey from `steps`, with
+// every step up to the one reached marked done and the reached one called out.
+// Dates come from the application where the data has one for that step.
+// the last step is "Results released"; the result itself lives on /grading/results.
 function StatusTimeline({ steps, application }) {
   // The date to show under each step, by its position. Steps not yet reached,
   // and reached steps the data has no date for, simply show no date.
@@ -350,6 +350,7 @@ function StatusTimeline({ steps, application }) {
     application.acceptedOn,                       // 2 Accepted
     application.assessedOn,                        // 3 Assessed
     application.assessedOn,                         // 4 Submitted for processing
+    application.releasedOn,                          // 5 Results released (FSDP-106)
   ];
 
   return (
@@ -383,8 +384,13 @@ function StatusTimeline({ steps, application }) {
         })}
       </ol>
 
+      {/* FSDP-106: point to the result once it's out; until then explain why it isn't shown. */}
       <p className="grad-track-foot">
-        Your result and any belt promotion are confirmed separately by your instructor — they aren't shown here.
+        {application.statusKey === "released" ? (
+          <Link to="/grading/results">See your result and the examiner's feedback →</Link>
+        ) : (
+          "Your result stays hidden until an admin or the chief examiner releases it. You'll get an email when it's out."
+        )}
       </p>
     </article>
   );

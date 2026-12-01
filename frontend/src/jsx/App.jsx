@@ -41,6 +41,7 @@ import BeltProgress from "./pages/student/BeltProgress.jsx";
 import BookLessons from "./pages/student/BookLessons.jsx";
 import MyTimetable from "./pages/student/MyTimetable.jsx";
 import Grading from "./pages/student/Grading.jsx";
+import GradingResults from "./pages/student/GradingResults.jsx";
 import StudentProfile from "./pages/student/StudentProfile.jsx";
 import PersonalSettings from "./pages/student/PersonalSettings.jsx";
 import Inbox from "./pages/student/Inbox.jsx";
@@ -59,7 +60,7 @@ export default function App() {
   // These pages fade in on arrival, like the homepage.
   const isPublicPage = [
     "/", "/classes", "/about",
-    "/dashboard", "/profile", "/lessons", "/timetable", "/payments", "/grading", "/check-in", "/settings",
+    "/dashboard", "/profile", "/lessons", "/timetable", "/payments", "/grading", "/grading/results", "/check-in", "/settings",
   ].includes(pathname);
   return (
     <AuthProvider>
@@ -99,6 +100,8 @@ export default function App() {
           <Route path="/settings" element={<ProtectedRoute><PersonalSettings /></ProtectedRoute>} />
           <Route path="/inbox" element={<ProtectedRoute role="student"><Inbox /></ProtectedRoute>} />
           <Route path="/grading" element={<ProtectedRoute activeMembership role="student"><Grading /></ProtectedRoute>} />
+          {/* FSDP-106: results stay viewable even if membership lapses, so no activeMembership here */}
+          <Route path="/grading/results" element={<ProtectedRoute role="student"><GradingResults /></ProtectedRoute>} />
           <Route path="/admin/schedule" element={<ProtectedRoute role="admin"><AdminSchedule /></ProtectedRoute>} />
           <Route path="/admin/dojos" element={<ProtectedRoute role="admin"><ManageDojos /></ProtectedRoute>} />
           <Route path="/admin/closures" element={<ProtectedRoute role="admin"><AdminClosures /></ProtectedRoute>} />

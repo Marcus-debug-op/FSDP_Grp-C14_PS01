@@ -59,10 +59,16 @@ export async function applyForGrading(gradingSessionId) {
 //   { steps:        [{ key, label }, ...]   the fixed four-step journey,
 //     applications: [{ id, gradingSessionId, belt:{name,colour},
 //                      gradingDate, startTime, centreName, appliedOn,
-//                      acceptedOn, assessedOn,
+//                      acceptedOn, assessedOn, releasedOn,
 //                      step, statusKey, statusLabel }, ...] }  newest first
 //
-// `step` is 1..steps.length -- how far this application has reached. Grading
-// results are out of scope and never included: a submitted assessment shows
-// only as "Submitted for processing".
+// `step` is 1..steps.length -- how far this application has reached. The result
+// itself is never included here; once released the last step is "Results released"
+// and the result is read with getMyResults (FSDP-106).
 export const getMyApplications = () => request("/api/grading/applications/me");
+
+// the student's assessed gradings, newest first:
+//   { results: [{ applicationId, belt:{name,colour}, gradingDate, centreName, assessedOn,
+//                 released, releasedOn, result, feedback, examinerName }] }
+// result / feedback / examinerName are null until an admin or the chief examiner releases them.
+export const getMyResults = () => request("/api/grading/results/me");

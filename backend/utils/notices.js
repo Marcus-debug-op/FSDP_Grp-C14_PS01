@@ -279,3 +279,29 @@ export function welcomeStudent(studentId, { centreName }) {
     },
   });
 }
+
+// a grading result was released. One notice + email per application.
+// r = released result from gradingResultModel.releaseResult
+export function gradingResultReleased(r) {
+  const on = longDate(r.gradingDate);
+  const lines = {
+    pass: r.beltUpdated
+      ? `Congratulations, you passed your ${r.beltName} grading on ${on}. Your belt and belt history have been updated.`
+      : `Congratulations, you passed your ${r.beltName} grading on ${on}.`,
+    fail: `Your result for the ${r.beltName} grading on ${on} is out. You didn't pass this time, and the examiner's feedback says what to work on next.`,
+    deferred: `Your result for the ${r.beltName} grading on ${on} has been deferred. The examiner's feedback explains what happens next.`,
+  };
+  const line = lines[r.result] || `Your result for the ${r.beltName} grading on ${on} is out.`;
+  return notify({
+    userId: r.studentId,
+    type: "grading_update",
+    title: `Grading result out: ${r.beltName}`,
+    body: line,
+    dedupeKey: `grading-result:${r.applicationId}`,
+    email: {
+      subject: `Your grading result is out: ${r.beltName}`,
+      paragraphs: [line, "You can read your result and the examiner's feedback on the website."],
+      button: { label: "See my result", path: "/grading/results" },
+    },
+  });
+}

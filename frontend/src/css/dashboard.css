@@ -162,12 +162,14 @@
 
 /* grading countdown. Sits where the stats were, in the same style:
    serif accent number, small uppercase labels, a top rule. */
-.gcd { margin-top: 1.3rem; padding-top: 1rem; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.95rem; }
+/* The rules here sit on the photo-backed rank panel, where the page's
+   --line is too pale to read: darkened locally, not globally. */
+.gcd { --gcd-line: #b0a89f; margin-top: 1.3rem; padding-top: 1rem; border-top: 1px solid var(--gcd-line); display: flex; flex-direction: column; gap: 0.95rem; }
 .gcd-head { display: flex; align-items: center; gap: 0.6rem 1.2rem; flex-wrap: wrap; }
 .gcd-count { margin: 0; display: flex; align-items: center; gap: 0.6rem; }
 .gcd-count strong { font-family: var(--font-heading); font-weight: 400; font-size: 2.6rem; line-height: 1; color: var(--accent-text); }
 .gcd-count span { max-width: 8.5rem; font-size: 0.78rem; line-height: 1.3; text-transform: uppercase; letter-spacing: 0.15em; color: var(--muted); }
-.gcd-when { padding-left: 1.2rem; border-left: 1px solid var(--line); }
+.gcd-when { padding-left: 1.2rem; border-left: 1px solid var(--gcd-line); }
 .gcd-date { margin: 0; font-weight: 600; color: var(--text); }
 .gcd-deadline { margin: 0.15rem 0 0; font-size: 0.9rem; color: var(--accent-text); }
 .gcd-deadline.is-applied { color: var(--muted); }
@@ -187,7 +189,7 @@
 /* Requirement checklist: the two gates on eligibility, met or still to go.
    --prog-ok lives on .prog (belt.css) and isn't in scope here, so the green is
    restated locally to match the Grading page's. */
-.gcd-check { --gcd-ok: #1f7a4a; list-style: none; margin: 0; padding: 0.85rem 0 0; max-width: 26rem; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; }
+.gcd-check { --gcd-ok: #1f7a4a; list-style: none; margin: 0; padding: 0.85rem 0 0; max-width: 26rem; border-top: 1px solid var(--gcd-line); display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; }
 .gcd-check-row { display: flex; align-items: center; gap: 0.45rem; font-size: 0.92rem; color: var(--muted); }
 .gcd-check-icon { flex: 0 0 auto; display: inline-flex; color: var(--muted); }
 .gcd-check-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; }

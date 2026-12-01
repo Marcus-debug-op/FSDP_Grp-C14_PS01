@@ -7,7 +7,9 @@ export default function ProgressLayout({ title, subtitle, children }) {
       <div className="prog-wrap">
         <nav className="prog-tabs" aria-label="Training progress">
           <NavLink to="/belt-progress" className="prog-tab">My Belt</NavLink>
-          <NavLink to="/grading" className="prog-tab">Grading</NavLink>
+          {/* end: so "Grading" isn't also highlighted on /grading/results */}
+          <NavLink to="/grading" end className="prog-tab">Grading</NavLink>
+          <NavLink to="/grading/results" className="prog-tab">Results</NavLink>{/* FSDP-106 */}
         </nav>
         <header className="prog-head">
           <h1>{title}</h1>
