@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
 import { getEligibility, applyForGrading, getMyApplications } from "../controller/gradingController.js";
+import { getMyResults } from "../controller/gradingResultController.js";
 
 const router = Router();
 
@@ -22,5 +23,8 @@ router.post("/applications", applyForGrading);
 // each one stands on the Submitted -> Accepted -> Assessed -> Submitted for
 // processing journey. Read-only.
 router.get("/applications/me", getMyApplications);
+
+// the student's results. Result and feedback stay null until released. Read-only.
+router.get("/results/me", getMyResults);
 
 export default router;

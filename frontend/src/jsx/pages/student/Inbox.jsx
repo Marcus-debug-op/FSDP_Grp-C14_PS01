@@ -13,6 +13,7 @@ const NOTICE_KANJI = {
   lesson_cancelled: "休",
   lesson_moved: "移",
   private_lesson: "個",
+  grading_update: "段", // FSDP-106: grading result released
 };
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -61,7 +62,7 @@ export default function Inbox() {
 
         {data.notices.length === 0 ? (
           <p className="lead dash-empty inbox-empty">
-            No updates yet. Bookings, payments and lesson changes will show up here.
+            No updates yet. Bookings, payments, lesson changes and grading results will show up here.
           </p>
         ) : (
           <ul className="dash-notices inbox-list">

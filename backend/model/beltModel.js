@@ -41,6 +41,7 @@ export async function findCurrentBelt(userId) {
 //   1. passed gradings  -> target_belt_id awarded on the grading session's date
 //   2. the profile belt -> current_belt_id awarded on belt_awarded_on
 //      (covers a student's entry belt, or a promotion not recorded as a grading)
+//   3. belt_awards      -> belts kept when a released pass moved them on (FSDP-106, migration 021)
 // When a belt appears in both, the grading row wins (it has the real exam date).
 export async function findBeltHistory(userId) {
   const result = await pool.query(
@@ -53,6 +54,10 @@ export async function findBeltHistory(userId) {
        SELECT sp.current_belt_id, sp.belt_awarded_on, FALSE
        FROM student_profiles sp
        WHERE sp.user_id = $1
+       UNION ALL
+       SELECT bw.belt_rank_id, bw.awarded_on, FALSE
+       FROM belt_awards bw
+       WHERE bw.student_id = $1
      ),
      one_per_belt AS (
        SELECT DISTINCT ON (a.belt_id) a.belt_id, a.achieved_on, a.from_grading

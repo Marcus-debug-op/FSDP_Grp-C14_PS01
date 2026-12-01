@@ -162,30 +162,39 @@
 
 /* grading countdown. Sits where the stats were, in the same style:
    serif accent number, small uppercase labels, a top rule. */
-.gcd { margin-top: 1.3rem; padding-top: 1rem; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.95rem; }
+/* The rules here sit on the photo-backed rank panel, where the page's
+   --line is too pale to read: darkened locally, not globally. */
+.gcd { --gcd-line: #b0a89f; margin-top: 1.3rem; padding-top: 1rem; border-top: 1px solid var(--gcd-line); display: flex; flex-direction: column; gap: 0.95rem; }
 .gcd-head { display: flex; align-items: center; gap: 0.6rem 1.2rem; flex-wrap: wrap; }
 .gcd-count { margin: 0; display: flex; align-items: center; gap: 0.6rem; }
 .gcd-count strong { font-family: var(--font-heading); font-weight: 400; font-size: 2.6rem; line-height: 1; color: var(--accent-text); }
 .gcd-count span { max-width: 8.5rem; font-size: 0.78rem; line-height: 1.3; text-transform: uppercase; letter-spacing: 0.15em; color: var(--muted); }
-.gcd-when { padding-left: 1.2rem; border-left: 1px solid var(--line); }
+.gcd-when { padding-left: 1.2rem; border-left: 1px solid var(--gcd-line); }
 .gcd-date { margin: 0; font-weight: 600; color: var(--text); }
 .gcd-deadline { margin: 0.15rem 0 0; font-size: 0.9rem; color: var(--accent-text); }
 .gcd-deadline.is-applied { color: var(--muted); }
 
-.gcd-none { margin: 0; max-width: 34rem; font-size: 0.95rem; line-height: 1.5; color: var(--muted); }
+/* No grading on the calendar yet: a status pill, built like the updates bar's
+   .dash-flag chips but toned for this light section instead of the dark bar.
+   align-self keeps it to its own width inside the column. */
+.gcd-pending {
+  margin: 0; align-self: flex-start;
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  padding: 0.25rem 0.7rem; border-radius: 999px;
+  background: rgba(45, 35, 26, 0.07); color: var(--muted);
+  font-size: 0.76rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;
+}
+.gcd-pending-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 
 /* Requirement checklist: the two gates on eligibility, met or still to go.
    --prog-ok lives on .prog (belt.css) and isn't in scope here, so the green is
    restated locally to match the Grading page's. */
-.gcd-check { --gcd-ok: #1f7a4a; list-style: none; margin: 0; padding: 0.85rem 0 0; max-width: 26rem; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.5rem; }
-.gcd-check-row { display: flex; align-items: center; gap: 0.6rem; font-size: 0.92rem; color: var(--muted); }
+.gcd-check { --gcd-ok: #1f7a4a; list-style: none; margin: 0; padding: 0.85rem 0 0; max-width: 26rem; border-top: 1px solid var(--gcd-line); display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; }
+.gcd-check-row { display: flex; align-items: center; gap: 0.45rem; font-size: 0.92rem; color: var(--muted); }
 .gcd-check-icon { flex: 0 0 auto; display: inline-flex; color: var(--muted); }
-.gcd-check-label { flex: 0 0 7.5rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; }
+.gcd-check-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; }
 .gcd-check-value { color: var(--text); font-variant-numeric: tabular-nums; }
-.gcd-check-note { margin-left: auto; font-size: 0.82rem; }
-.gcd-check-row.is-met .gcd-check-icon,
-.gcd-check-row.is-met .gcd-check-note { color: var(--gcd-ok); }
-.gcd-check-row.is-met .gcd-check-note { font-weight: 600; }
+.gcd-check-row.is-met .gcd-check-icon { color: var(--gcd-ok); }
 
 .gcd-action { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem 1rem; }
 .gcd-btn { align-self: flex-start; }
@@ -194,7 +203,8 @@
 /* Narrow screens: the date block wraps under the number, so drop its divider. */
 @media (max-width: 560px) {
   .gcd-when { padding-left: 0; border-left: 0; flex-basis: 100%; }
-  .gcd-check-label { flex-basis: 5.5rem; }
+  /* Tightened so the pill's label still fits on one line. */
+  .gcd-pending { font-size: 0.68rem; letter-spacing: 0.04em; padding: 0.25rem 0.6rem; }
 }
 
 /* ---------- Quick actions: two clearly tappable buttons (items 3 & 4) ----------

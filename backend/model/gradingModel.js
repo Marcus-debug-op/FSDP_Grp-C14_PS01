@@ -263,9 +263,9 @@ export async function createApplicationFromPayment(client, { studentId, gradingS
 
 // The student's grading applications, newest grading first, for the status
 // tracker. Each row carries just enough to place the application on the
-// four-step journey the story asks for:
+// journey the story asks for (FSDP-106 added the last step):
 //
-//   Submitted -> Accepted -> Assessed -> Submitted for processing
+//   Submitted -> Accepted -> Assessed -> Submitted for processing -> Results released
 //
 // derived from two tables:
 //   * grading_applications.instructor_approved_at  -- an instructor has
@@ -278,10 +278,9 @@ export async function createApplicationFromPayment(client, { studentId, gradingS
 // they are not stages on the way to a grading, and the student starts fresh if
 // they apply again.
 //
-// Grading results and belt promotions are deliberately NOT selected here. The
-// brief puts them out of scope, so a submitted assessment is reported only as
-// "Submitted for processing" -- never pass or fail. result/signature columns
-// on grading_assessments are not read at all.
+// The result itself (pass/fail, feedback) is still NOT selected here -- only
+// whether it has been released (FSDP-106). The result is served by
+// gradingResultModel, which hides it until release.
 //
 // LEFT JOIN on grading_assessments: most applications have no assessment row
 // yet, and that is the normal "Submitted"/"Accepted" state, not an error.
@@ -299,7 +298,9 @@ export async function findApplicationStatuses(userId) {
             c.name                                            AS centre_name,
             asmt.status                                       AS assessment_status,
             to_char(COALESCE(asmt.signed_at, asmt.updated_at, asmt.created_at)
-                    AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS assessed_on
+                    AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS assessed_on,
+            -- FSDP-106: set once an admin / chief examiner releases the result (migration 021)
+            to_char(ga.result_released_at AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS released_on
      FROM grading_applications ga
      JOIN belt_ranks b ON b.id = ga.target_belt_id
      JOIN grading_sessions gs ON gs.id = ga.grading_session_id
