@@ -5,6 +5,7 @@ import ProtectedRoute from "./components/ProtectedRoute.jsx";
 import Navbar from "./components/Navbar.jsx";
 import Footer from "./components/Footer.jsx";
 import ScrollToTop from "./components/ScrollToTop.jsx";
+import HelpChat from "./components/HelpChat.jsx";
 import AdminShell from "./components/admin/AdminShell.jsx";
 import Home from "./pages/Home.jsx";
 import PublicTimetable from "./pages/PublicTimetable.jsx";
@@ -21,6 +22,8 @@ import AuthPage from "./pages/AuthPage.jsx";
 import ForgotPassword from "./pages/ForgotPassword.jsx";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import VerifyEmail from "./pages/VerifyEmail.jsx";
+import SetupAccount from "./pages/SetupAccount.jsx";
+import AdminAddMember from "./pages/admin/AdminAddMember.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Payments from "./pages/Payments.jsx";
 import PaymentSuccess from "./pages/PaymentSuccess.jsx";
@@ -84,6 +87,8 @@ export default function App() {
           <Route path="/reset-password" element={<ResetPassword />} />
           {/* Opened from the "Confirm your email" email. FSDP-89 */}
           <Route path="/verify-email" element={<VerifyEmail />} />
+          {/* Existing member sets their password from the admin's email. FSDP-88 */}
+          <Route path="/setup-account" element={<SetupAccount />} />
           {/* Only signed-in users can open the dashboard */}
           <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           {/* Student payments (Stripe Checkout, test mode) */}
@@ -109,6 +114,8 @@ export default function App() {
           <Route path="/profile" element={<ProtectedRoute role="student"><StudentProfile /></ProtectedRoute>} />
           <Route path="/admin/applications" element={<ProtectedRoute role="admin"><AdminMembershipApplications /></ProtectedRoute>} />
           <Route path="/admin/students" element={<ProtectedRoute role="admin"><AdminStudents /></ProtectedRoute>} />
+          {/* Admin adds an existing member. FSDP-87 */}
+          <Route path="/admin/students/new" element={<ProtectedRoute role="admin"><AdminAddMember /></ProtectedRoute>} />
           <Route path="/admin/students/:id" element={<ProtectedRoute role="admin"><AdminStudentProfile /></ProtectedRoute>} />
           <Route path="/admin/private-lessons" element={<ProtectedRoute role="admin"><AdminPrivateLessons /></ProtectedRoute>} />
           <Route path="/admin/cover-requests" element={<ProtectedRoute role="admin"><AdminCoverRequests /></ProtectedRoute>} />
@@ -145,6 +152,8 @@ function SiteFrame({ isPublicPage, pathname, children }) {
         {children}
       </main>
       <Footer />
+      {/* Help chatbot, only shown to signed-in students. FSDP-127 */}
+      <HelpChat />
     </>
   );
 }

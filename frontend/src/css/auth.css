@@ -206,3 +206,11 @@
   .auth-enso path, .auth-visual-kanji, .auth-visual-line, .auth-visual-sub { animation: none; opacity: 1; stroke-dashoffset: 18; }
 }
 
+/* Admin: add existing member (FSDP-87) */
+.add-member-form { max-width: 640px; }
+.add-member-form fieldset { border: 1px solid var(--line, #ddd); padding: 1rem 1.2rem 1.2rem; margin: 0; display: grid; gap: 1rem; }
+.add-member-form legend { font-weight: 700; padding: 0 0.4rem; }
+.add-member-form select { font: inherit; font-weight: 400; padding: 0.7rem 0.8rem; background: #fff; color: var(--text); border: 1px solid #8a847c; }
+.add-member-pending { margin-top: 3rem; }
+.add-member-pending h2 { margin-bottom: 0.3rem; }
+.add-member-row-error { display: block; color: #7a1f14; font-size: 0.85rem; margin-top: 0.3rem; }

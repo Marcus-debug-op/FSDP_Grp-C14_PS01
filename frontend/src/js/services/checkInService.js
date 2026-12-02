@@ -19,8 +19,12 @@ async function post(path, body) {
   return data;
 }
 
-// Instructor: { token, expiresInSeconds, session }
+// Instructor: { token, code, expiresInSeconds, session }
 export const createCheckInQr = (sessionId) => post(`/api/instructor/sessions/${sessionId}/qr`);
 
 // Student: { alreadyCheckedIn, session }
 export const checkInWithToken = (token) => post("/api/student/check-in", { token });
+
+// Student, when the camera can't scan: the 6-digit code under the QR (FSDP-113).
+// Returns { alreadyCheckedIn, session }
+export const checkInWithCode = (code) => post("/api/student/check-in/code", { code });

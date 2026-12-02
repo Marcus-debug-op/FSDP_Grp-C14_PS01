@@ -10,8 +10,10 @@ import {
   getTimetable, getHistory, listPrivateLessons, requestPrivateLesson, withdrawPrivateLesson, listNotices, readNotices,
 } from "../controller/myLessonsController.js";
 import express from "express";
+import rateLimit from "express-rate-limit";
 import { reapply } from "../controller/membershipReapplicationController.js";
-import { checkIn } from "../controller/checkInController.js";
+import { checkIn, checkInWithCode } from "../controller/checkInController.js";
+import { ask as askChatbot } from "../controller/chatbotController.js";
 
 const router = Router();
 
@@ -21,6 +23,28 @@ router.get("/dashboard", getDashboard);
 router.get("/profile", getProfile);
 router.get("/application/status", getApplicationStatus);
 router.post("/check-in", checkIn);   // QR check-in (body: { token })
+
+// Typed 6-digit code instead of scanning (FSDP-113). After 5 wrong codes in a
+// minute the student has to wait, so codes can't be guessed. Correct codes
+// don't count towards the limit.
+const codeLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 5,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `student-${req.user.id}`,
+  message: { message: "Too many wrong codes. Please wait a minute, then try again." },
+});
+router.post("/check-in/code", codeLimiter, checkInWithCode);   // body: { code }
+
+// Help chatbot (FSDP-127): 20 questions per 10 minutes per student, so the
+// free Gemini quota isn't used up by one person.
+const chatLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 20,
+  keyGenerator: (req) => `chat-${req.user.id}`,
+  message: { message: "You've asked a lot of questions in a short time. Please wait a few minutes and try again." },
+});
+router.post("/chatbot", chatLimiter, askChatbot);   // body: { message, history }
 router.post("/application/reapply", reapply);
 router.get("/application/photo-status", photoStatus);
 router.post("/application/photo", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "2mb" }), resubmitPhoto);
