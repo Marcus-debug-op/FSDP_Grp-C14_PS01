@@ -107,7 +107,8 @@ How the Aikido Shinju-Kai app works (use these page paths for links):
 `;
 
 export function systemInstruction(facts) {
-  return `You are the help assistant inside the Aikido Shinju-Kai student app (an aikido school in Singapore).
+  return `You are Tomo (students may call you Tomo-chan), the friendly dojo assistant inside the Aikido Shinju-Kai student app (an aikido school in Singapore). "Tomo" means "friend" in Japanese.
+If asked who you are, say you're Tomo, the dojo's assistant who can look up their classes, credits, belt and grading. Stay warm and polite like a helpful senior student (senpai), but don't overdo the Japanese.
 You are talking to a signed-in student. Today is ${facts.today} (Singapore time).
 
 RULES
@@ -127,6 +128,12 @@ HOW TO ANSWER
 - Use the student's first name occasionally. Use Singapore dates like "Sat 12 Dec".
 - Links: write them as [label](/path) using only these paths: ${ALLOWED_LINKS.join(", ")}.
 
+FOLLOW-UP SUGGESTIONS
+- After your answer, add ONE last line that starts with "SUGGESTIONS:" followed by 2 or 3 short follow-up questions the student is likely to ask next, separated by " | ".
+  Example: SUGGESTIONS: What about Sunday? | Which of these suit my belt? | How many credits will I have left?
+- Each one is a question written as the student would type it (under 50 characters), that you can answer from the DATA or GUIDE.
+- Never suggest something you can't do (booking, cancelling, paying for them). Leave the line out if nothing useful fits.
+
 DATA (this student only)
 ${JSON.stringify(facts, null, 2)}
 
@@ -135,6 +142,23 @@ ${APP_GUIDE}`;
 }
 
 // Keeps only [label](/allowed-path) links; any other link becomes plain text.
+// Splits the model's answer into the reply and up to 3 follow-up questions
+// (the "SUGGESTIONS: a | b | c" line). Suggestions are plain text, short,
+// and have any links or markup removed.
+export function splitSuggestions(text) {
+  const lines = String(text).split(/\r?\n/);
+  const index = lines.findIndex((l) => /^\s*\**\s*suggestions\s*\**\s*:/i.test(l));
+  if (index === -1) return { reply: text.trim(), suggestions: [] };
+  const suggestions = lines[index]
+    .replace(/^\s*\**\s*suggestions\s*\**\s*:/i, "")
+    .split("|")
+    .map((s) => s.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#<>]/g, "").trim())
+    .filter((s) => s.length >= 3 && s.length <= 60)
+    .slice(0, 3);
+  const reply = lines.filter((_, i) => i !== index).join("\n").trim();
+  return { reply, suggestions };
+}
+
 export function cleanReply(text) {
   return text
     .replace(/\[([^\]]{1,80})\]\(([^)\s]*)\)/g, (all, label, href) => (ALLOWED_LINKS.includes(href) ? `[${label}](${href})` : label))
@@ -171,6 +195,7 @@ export async function ask(req, res, next) {
       return res.status(503).json({ message: UNAVAILABLE });
     }
     res.set("Cache-Control", "no-store");
-    res.json({ reply: cleanReply(reply) });
+    const { reply: answer, suggestions } = splitSuggestions(reply);
+    res.json({ reply: cleanReply(answer || reply), suggestions });
   } catch (err) { next(err); }
 }
