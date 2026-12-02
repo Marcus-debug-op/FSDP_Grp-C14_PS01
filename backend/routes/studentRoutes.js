@@ -13,6 +13,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import { reapply } from "../controller/membershipReapplicationController.js";
 import { checkIn, checkInWithCode } from "../controller/checkInController.js";
+import { ask as askChatbot } from "../controller/chatbotController.js";
 
 const router = Router();
 
@@ -34,6 +35,16 @@ const codeLimiter = rateLimit({
   message: { message: "Too many wrong codes. Please wait a minute, then try again." },
 });
 router.post("/check-in/code", codeLimiter, checkInWithCode);   // body: { code }
+
+// Help chatbot (FSDP-127): 20 questions per 10 minutes per student, so the
+// free Gemini quota isn't used up by one person.
+const chatLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 20,
+  keyGenerator: (req) => `chat-${req.user.id}`,
+  message: { message: "You've asked a lot of questions in a short time. Please wait a few minutes and try again." },
+});
+router.post("/chatbot", chatLimiter, askChatbot);   // body: { message, history }
 router.post("/application/reapply", reapply);
 router.get("/application/photo-status", photoStatus);
 router.post("/application/photo", express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "2mb" }), resubmitPhoto);

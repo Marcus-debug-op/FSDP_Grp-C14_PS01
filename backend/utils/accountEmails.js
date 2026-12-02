@@ -42,6 +42,26 @@ export async function sendEmailConfirmation({ to, fullName, token }) {
   }
 }
 
+// FSDP-87/88: an admin created an account for an existing member. Never throws:
+// the account is saved, and the admin can resend the link.
+export async function sendAccountSetupEmail({ to, fullName, token }) {
+  try {
+    const url = `${FRONTEND_URL()}/setup-account?token=${encodeURIComponent(token)}`;
+    const { text, html } = buildEmail({
+      fullName,
+      paragraphs: [
+        "Aikido Shinju-Kai now has a member website, and we've created your account using your existing membership details.",
+        "Click the button below to choose your password. You can then book classes, check in, and see your belt and membership online. The link works once and expires in 7 days.",
+        "You don't need to sign up or pay again. If you weren't expecting this email, please contact your dojo.",
+      ],
+      button: { label: "Set up my account", url },
+    });
+    await sendEmail({ to, subject: "Your Aikido Shinju-Kai account is ready", text, html });
+  } catch (err) {
+    console.error("Account setup email failed to send:", err.message);
+  }
+}
+
 // FSDP-90. Never throws: the forgot-password page shows the same message
 // whether or not this works, so a mail problem is only logged.
 export async function sendPasswordResetEmail({ to, fullName, token }) {

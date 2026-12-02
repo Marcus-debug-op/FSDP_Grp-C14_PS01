@@ -64,7 +64,12 @@ export default function AdminStudents() {
   return (
     <section className="section">
       <div className="container">
-        <PageHeader eyebrow="Records" title="Students" lead="Find any student across every dojo and open their full record." />
+        <PageHeader
+          eyebrow="Records"
+          title="Students"
+          lead="Find any student across every dojo and open their full record."
+          actions={<Link className="btn btn-primary" to="/admin/students/new">Add existing member</Link>}
+        />
 
         <div className="filters">
           <label className="adm-search">
