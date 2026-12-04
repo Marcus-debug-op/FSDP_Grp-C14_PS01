@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import ProgressLayout, { Bar } from "../../components/student/ProgressLayout.jsx";
 import { getEligibility, applyForGrading, getMyApplications } from "../../../js/services/gradingService.js";
 import { colourHex, formatDate } from "../../../js/utils/beltFormat.js";
+import PrivateGradingRequest from "../../components/student/PrivateGradingRequest.jsx"; // FSDP-104
 import "../../../css/grading.css";
 import "../../../css/grading-results.css"; // FSDP-106: results link in the tracker
 
@@ -160,6 +161,9 @@ function Body({ data, tracker, error, cancelled }) {
 
         <SyllabusCard syllabus={syllabus} nextBelt={nextBelt} />
       </div>
+
+      {/* FSDP-104: request a private grading, or see where the request stands */}
+      <PrivateGradingRequest liveApplicationGradingId={hasLiveApplication ? nextGrading?.id : null} />
     </>
   );
 }
@@ -415,7 +419,8 @@ function NextGrading({ session, application, statusLabel, hasLiveApplication, ca
 
   return (
     <article className="prog-card">
-      <h2 className="prog-card-title">Next grading</h2>
+      {/* FSDP-104: a private grading set up for this student only */}
+      <h2 className="prog-card-title">{session.isPrivate ? "Your private grading" : "Next grading"}</h2>
       <div className="grad-event">
         <div className="grad-date" aria-hidden="true">
           <span>{MONTHS[m - 1]}</span>

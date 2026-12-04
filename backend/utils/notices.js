@@ -386,3 +386,42 @@ export function privateGradingScheduled(studentId, session, beltName) {
     },
   });
 }
+
+// FSDP-104: the student asked for a private grading. r = privateGradingRequestModel's request
+export function privateGradingRequested(studentId, r) {
+  const dates = r.preferredDates.map(longDate).join(", ");
+  return notify({
+    userId: studentId,
+    type: "grading_update",
+    title: "Private grading request sent",
+    body: `We've got your request for a private ${r.belt.name} grading at ${r.centre.name} (${dates}). You'll hear from us once it's scheduled.`,
+    dedupeKey: `private-grading-request:${r.id}`,
+    email: {
+      subject: "We've got your private grading request",
+      paragraphs: [
+        `Thanks, we've received your request for a private ${r.belt.name} grading.`,
+        `Dojo: ${r.centre.name}`,
+        `Dates that suit you: ${dates}`,
+        "We'll email you again once it's scheduled with an examiner. You'll pay the grading fee after that, not now.",
+      ],
+      button: { label: "View my Grading page", path: "/grading" },
+    },
+  });
+}
+
+// FSDP-104: the admin declined the request. r = the declined request, with r.declineReason
+export function privateGradingDeclined(studentId, r) {
+  const line = `Your request for a private ${r.belt.name} grading couldn't be arranged.`;
+  return notify({
+    userId: studentId,
+    type: "grading_update",
+    title: "Private grading request declined",
+    body: `${line} ${sentence(r.declineReason)}`,
+    dedupeKey: `private-grading-declined:${r.id}`,
+    email: {
+      subject: "About your private grading request",
+      paragraphs: [line, `From the dojo: ${sentence(r.declineReason)}`, "You can apply for a scheduled grading, or send a new request, from your Grading page."],
+      button: { label: "Go to my Grading page", path: "/grading" },
+    },
+  });
+}

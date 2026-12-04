@@ -12,6 +12,10 @@ import {
 } from "../utils/notices.js";
 import { addDays, dateFromToday, isValidDate, isValidTime, mondayOf } from "../utils/schedule.js";
 import { checkEligibility, toCandidate, candidateCounts } from "../utils/gradingPanel.js";
+import {
+  markScheduledFor as linkPrivateGradingRequest,
+  findOpenRequestId,
+} from "../model/privateGradingRequestModel.js"; // FSDP-104
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -592,12 +596,16 @@ export const createPrivateGrading = handle(async (req, res) => {
   const { examinerId, panelIds } = panelInput(body);
   if (!examinerId) throw badRequest("Please choose a chief examiner.");
   const privateNote = text(body.note, "Note to the student", { max: 500, required: false });
+  // FSDP-104: set when the admin scheduled this from a student's request, so that exact
+  // request is the one marked scheduled. Absent when scheduling a private grading directly.
+  const requestId = optionalId(body.requestId, "Request");
   await assertOpen(gradingDate, centreId);
 
-  const [row, centre, upcoming] = await Promise.all([
+  const [row, centre, upcoming, waitingRequestId] = await Promise.all([
     Grading.findStudentStanding(studentId),
     Grading.findActiveCentre(centreId),
     Grading.findUpcomingGradingFor(studentId),
+    requestId ? null : findOpenRequestId(studentId), // FSDP-104: only matters on the direct path
   ]);
   if (!row) throw notFound("Student not found.");
   if (!centre) throw badRequest("Please choose an open dojo.");
@@ -609,6 +617,14 @@ export const createPrivateGrading = handle(async (req, res) => {
       upcoming.is_private
         ? `${standing.student.name} already has a private grading on ${formatDay(upcoming.grading_date)}.`
         : `${standing.student.name} has already applied for the grading on ${formatDay(upcoming.grading_date)} at ${upcoming.centre}.`
+    );
+  }
+  // FSDP-104: they already asked for one. Scheduling it from their request links the two, so the
+  // request doesn't sit waiting for a grading they've been given, and they're told it was theirs.
+  if (waitingRequestId) {
+    throw new HttpError(
+      409,
+      `${standing.student.name} has a private grading request waiting. Please schedule it from the Private Requests tab.`
     );
   }
   if (await Grading.findClashingSession({ centreId, gradingDate, startTime })) {
@@ -628,6 +644,13 @@ export const createPrivateGrading = handle(async (req, res) => {
     privateStudentId: studentId,
     privateNote: privateNote || null,
   });
+  // FSDP-104: the request this was scheduled from is now scheduled, and points at the new grading.
+  // If it no longer matched (another admin declined it meanwhile), the grading still stands and the
+  // student is still told about it, so only note it rather than failing the request.
+  if (requestId) {
+    const linked = await linkPrivateGradingRequest(requestId, studentId, session.id, req.user.id);
+    if (!linked) console.warn(`Private grading ${session.id} didn't link to request ${requestId}: it wasn't waiting.`);
+  }
   privateGradingScheduled(studentId, session, standing.nextBelt.name);
   announcePanel(session);
   res.status(201).json({ session, standing });

@@ -4,6 +4,7 @@
 // private_lessons, and outside events from external_attendance.
 import pool from "../db.js";
 import { CANCEL_NOTICE_HOURS, VENUE_JOIN } from "./lessonModel.js";
+import { GRADING_HOURS } from "./privateLessonModel.js"; // FSDP-104: how long a grading runs
 
 const NOW_SGT = "(NOW() AT TIME ZONE 'Asia/Singapore')";
 
@@ -73,6 +74,30 @@ export async function getRange(studentId, from, to) {
        WHERE pl.student_id = $1 AND pl.lesson_date IS NOT NULL
          AND pl.status IN ('scheduled', 'completed', 'no_show', 'cancelled')
          AND pl.lesson_date BETWEEN $2::date AND COALESCE($4::date, $2::date + 6)
+
+       UNION ALL
+
+       -- FSDP-104: a private grading the student has applied and paid for. "Attended" once it's assessed.
+       SELECT 'grading', ga.id, 'Private grading: ' || tb.name,
+              to_char(gs.grading_date, 'YYYY-MM-DD'),
+              to_char(gs.start_time, 'HH24:MI'),
+              to_char(gs.start_time + make_interval(hours => ${GRADING_HOURS}), 'HH24:MI'),
+              ce.id, ce.name, ce.address, ce.name, FALSE,
+              CASE WHEN gs.status = 'cancelled' THEN 'cancelled' ELSE 'scheduled' END,
+              NULL, ex.full_name, 0,
+              ((gs.grading_date + gs.start_time) AT TIME ZONE 'Asia/Singapore') <= NOW(),
+              FALSE, NULL, NULL,
+              CASE WHEN asmt.status = 'submitted' THEN 'present' END,
+              gs.grading_date >= ${NOW_SGT}::date - 7
+       FROM grading_applications ga
+       JOIN grading_sessions gs ON gs.id = ga.grading_session_id
+       JOIN centres ce ON ce.id = gs.centre_id
+       JOIN belt_ranks tb ON tb.id = ga.target_belt_id
+       LEFT JOIN users ex ON ex.id = gs.examiner_id
+       LEFT JOIN grading_assessments asmt ON asmt.application_id = ga.id
+       WHERE ga.student_id = $1 AND gs.private_student_id = $1
+         AND ga.status NOT IN ('withdrawn', 'rejected')
+         AND gs.grading_date BETWEEN $2::date AND COALESCE($4::date, $2::date + 6)
      ) items
      ORDER BY date, start_time, title`,
     [studentId, from, CANCEL_NOTICE_HOURS, to]

@@ -7,6 +7,7 @@ import {
 import { formatShortDate, todayString } from "../../../js/utils/formatters.js";
 import DateInput from "./DateInput.jsx";
 import PanelPicker from "./PanelPicker.jsx";
+import "../../../css/private-grading.css"; // FSDP-104: preferred-date buttons
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -111,12 +112,13 @@ function StandingCard({ data, onChange }) {
   );
 }
 
-export default function PrivateGradingForm({ centres, onSaved, onCancel }) {
+// FSDP-104: `request` (optional) is a student's private grading request; it fills in the student, dojo and first date.
+export default function PrivateGradingForm({ centres, onSaved, onCancel, request = null }) {
   const today = todayString();
-  const [student, setStudent] = useState(null);
+  const [student, setStudent] = useState(request ? { id: request.student.id, fullName: request.student.name } : null);
   const [standing, setStanding] = useState(null);
-  const [centreId, setCentreId] = useState("");
-  const [gradingDate, setGradingDate] = useState("");
+  const [centreId, setCentreId] = useState(request ? String(request.centre.id) : "");
+  const [gradingDate, setGradingDate] = useState(request?.preferredDates.find((d) => d >= today) || "");
   const [startTime, setStartTime] = useState("10:00");
   const [panel, setPanel] = useState({ examinerId: "", panelIds: [] });
   const [note, setNote] = useState("");
@@ -139,7 +141,7 @@ export default function PrivateGradingForm({ centres, onSaved, onCancel }) {
         if (!active) return;
         setStanding(d);
         const home = d.standing.student.homeCentreId;
-        if (home && centres.some((c) => c.id === home)) setCentreId(String(home));
+        if (!request && home && centres.some((c) => c.id === home)) setCentreId(String(home)); // FSDP-104: keep the requested dojo
       })
       .catch((err) => active && setError(err.message));
     return () => {
@@ -162,6 +164,7 @@ export default function PrivateGradingForm({ centres, onSaved, onCancel }) {
         examinerId: panel.examinerId ? Number(panel.examinerId) : null,
         panelIds: panel.panelIds,
         note,
+        requestId: request?.id, // FSDP-104: mark this student's request scheduled, and only this one
       });
       onSaved(result.session);
     } catch (err) {
@@ -172,7 +175,7 @@ export default function PrivateGradingForm({ centres, onSaved, onCancel }) {
 
   return (
     <section className="dojo-form-panel" aria-labelledby="private-grading-title">
-      <h2 id="private-grading-title" ref={headingRef} tabIndex={-1}>New Private Grading</h2>
+      <h2 id="private-grading-title" ref={headingRef} tabIndex={-1}>{request ? `Schedule ${request.student.name}'s Private Grading` : "New Private Grading"}</h2>
       <p className="pg-lead">
         For a student who asked to grade on their own. Only they can see it and apply. They're emailed to apply and pay
         the usual fee, then their instructor approves them as normal.
@@ -212,6 +215,18 @@ export default function PrivateGradingForm({ centres, onSaved, onCancel }) {
               </label>
             </div>
             <span className="form-hint grd-hint">Applications stay open until the grading day.</span>
+            {/* FSDP-104: the dates the student asked for */}
+            {request && (
+              <div className="pgr-picks" role="group" aria-label="Dates the student asked for">
+                <span>They asked for:</span>
+                {request.preferredDates.map((d) => (
+                  <button key={d} type="button" aria-pressed={gradingDate === d} disabled={d < today} onClick={() => setGradingDate(d)}>
+                    {formatShortDate(d)}
+                  </button>
+                ))}
+              </div>
+            )}
+            {request?.note && <p className="pgr-request-note">Their note: {request.note}</p>}
 
             <PanelPicker
               date={gradingDate}

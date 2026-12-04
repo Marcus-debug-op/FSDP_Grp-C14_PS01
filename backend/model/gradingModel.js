@@ -111,7 +111,8 @@ export async function findNextGradingSession(userId) {
             (gs.grading_date - ${SGT_TODAY})::int             AS days_to_grading,
             c.name                                            AS centre_name,
             c.address                                         AS centre_address,
-            COALESCE(minb.ladder, maxb.ladder)                AS ladder
+            COALESCE(minb.ladder, maxb.ladder)                AS ladder,
+            (gs.private_student_id IS NOT NULL)               AS is_private -- FSDP-104
      FROM grading_sessions gs
      LEFT JOIN centres c ON c.id = gs.centre_id
      LEFT JOIN belt_ranks minb ON minb.id = gs.min_target_belt_id
