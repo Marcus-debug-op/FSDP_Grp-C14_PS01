@@ -16,6 +16,7 @@ import * as Grading from "../model/gradingModel.js";
 import * as Payment from "../model/paymentModel.js";
 import { findCurrentBelt } from "../model/beltModel.js";
 import { getStripe } from "../stripe.js";
+import { gradingEligible } from "../utils/notices.js";
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
 
@@ -175,10 +176,48 @@ async function assess(userId) {
 // GET /api/grading/eligibility
 export async function getEligibility(req, res, next) {
   try {
-    res.json(await assess(req.user.id));
+    const standing = await assess(req.user.id);
+    res.json(standing);
+    noticeIfEligible(req.user.id, standing); // FSDP-124: after the response, not awaited
   } catch (err) {
     next(err);
   }
+}
+
+// ---------------------------------------------------------------------
+// Ready to grade notice + email, once per belt
+// ---------------------------------------------------------------------
+
+// Sends the notice when an active member meets every requirement and hasn't
+// already applied for that belt. Repeat calls are cheap: the dedupe key stops a second notice.
+async function noticeIfEligible(studentId, standing) {
+  try {
+    if (!standing.eligible) return null;
+    if (await Grading.hasAppliedForBelt(studentId, standing.nextBelt.id)) return null;
+    if (!(await Payment.hasActiveMembership(studentId))) return null;
+    return await gradingEligible(studentId, {
+      belt: standing.nextBelt, grading: standing.nextGrading, fee: standing.fee,
+    });
+  } catch (err) {
+    console.error("Couldn't send grading eligibility notice to student", studentId, err.message);
+    return null;
+  }
+}
+
+// For check-in and attendance hooks. Uses assess() so it always agrees with the
+// Grading page. Never throws, so callers can fire it without awaiting.
+export async function checkEligibleNotice(studentId) {
+  try {
+    return await noticeIfEligible(studentId, await assess(studentId));
+  } catch (err) {
+    console.error("Couldn't check grading eligibility for student", studentId, err.message);
+    return null;
+  }
+}
+
+// Same check for a whole roster, one student at a time so a big class doesn't crowd the database.
+export async function checkEligibleNotices(studentIds) {
+  for (const id of new Set(studentIds)) await checkEligibleNotice(id);
 }
 
 // ---------------------------------------------------------------------

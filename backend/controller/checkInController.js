@@ -4,6 +4,7 @@
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import * as CheckIn from "../model/checkInModel.js";
+import { checkEligibleNotice } from "./gradingController.js";
 
 const TOKEN_SECONDS = 60;
 
@@ -87,6 +88,9 @@ async function finishCheckIn(res, session, studentId, method) {
   if (!result.ok && result.reason === "not_booked") {
     return res.status(403).json({ message: "You haven't booked this class. Book it first, or ask your instructor to mark you present." });
   }
+  // FSDP-124: "ready to grade" notice, for both check-in methods.
+  // Not awaited and never throws, so it can't delay or fail the check-in.
+  if (result.ok) checkEligibleNotice(studentId);
   res.set("Cache-Control", "no-store");
   res.status(result.ok ? 201 : 200).json({ alreadyCheckedIn: !result.ok, session: publicSession(session) });
 }

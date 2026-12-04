@@ -14,6 +14,7 @@ const NOTICE_KANJI = {
   lesson_moved: "移",
   private_lesson: "個",
   grading_update: "段", // FSDP-106: grading result released
+  grading_eligible: "昇", // FSDP-124: ready to grade for the next belt
 };
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
