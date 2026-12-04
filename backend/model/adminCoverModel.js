@@ -220,3 +220,32 @@ export async function cancelCoverLesson({ requestId, user, reason }) {
 
   return { ...result, request: await findCoverRequest(requestId) };
 }
+
+export async function listCoverFit(sessionId) {
+  const result = await pool.query(
+    `WITH target AS (
+       SELECT cs.class_id, COALESCE(cs.centre_id, c.centre_id) AS centre_id, cs.session_date
+       FROM class_sessions cs JOIN classes c ON c.id = cs.class_id
+       WHERE cs.id = $1
+     )
+     SELECT u.id,
+            (EXISTS (SELECT 1 FROM classes c2, target t
+                     WHERE c2.is_active AND c2.instructor_id = u.id AND c2.centre_id = t.centre_id)
+             OR EXISTS (SELECT 1 FROM class_sessions s2 JOIN classes c3 ON c3.id = s2.class_id, target t
+                        WHERE s2.instructor_id = u.id AND s2.status <> 'cancelled'
+                          AND COALESCE(s2.centre_id, c3.centre_id) = t.centre_id
+                          AND s2.session_date >= t.session_date - 90)) AS teaches_here,
+            (SELECT COUNT(*)::int FROM class_sessions s3, target t
+             WHERE s3.class_id = t.class_id AND s3.instructor_id = u.id AND s3.status <> 'cancelled'
+               AND s3.session_date < t.session_date) AS taught_class,
+            EXISTS (SELECT 1 FROM classes c4, target t WHERE c4.id = t.class_id AND c4.instructor_id = u.id) AS usual_instructor,
+            (SELECT COUNT(*)::int FROM lesson_offers lo
+             JOIN class_sessions s4 ON s4.id = lo.session_id, target t
+             WHERE lo.instructor_id = u.id AND lo.status = 'accepted'
+               AND date_trunc('month', s4.session_date) = date_trunc('month', t.session_date)) AS covers_this_month
+     FROM users u
+     WHERE u.role = 'instructor'`,
+    [sessionId]
+  );
+  return new Map(result.rows.map((row) => [row.id, row]));
+}

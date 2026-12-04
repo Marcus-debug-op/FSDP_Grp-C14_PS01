@@ -34,7 +34,7 @@
 .helpchat-starters { display: flex; flex-direction: column; gap: 0.4rem; }
 .helpchat-starters button { text-align: left; font: inherit; font-size: 0.92rem; padding: 0.5rem 0.75rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--accent-text); cursor: pointer; }
 .helpchat-starters button:hover:not(:disabled) { border-color: var(--accent); }
-.helpchat-msg { margin: 0; padding: 0.55rem 0.8rem; border-radius: 10px; max-width: 88%; font-size: 0.95rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.helpchat-msg { margin: 0; padding: 0.55rem 0.8rem; border-radius: 10px; max-width: 88%; font-size: 0.95rem; line-height: 1.5; overflow-wrap: anywhere; }
 .helpchat-user { align-self: flex-end; background: var(--accent); color: #fff; }
 .helpchat-bot { align-self: flex-start; background: var(--surface); color: var(--text); }
 .helpchat-bot a { color: var(--accent-text); font-weight: 600; }
@@ -83,3 +83,12 @@
   .helpchat-full .helpchat-starters { grid-template-columns: 1fr; }
   .helpchat-full .helpchat-msg { max-width: 88%; }
 }
+/* Formatted replies: lines, bullet lists, bold */
+.helpchat-line { display: block; }
+.helpchat-line + .helpchat-line, .helpchat-list-items + .helpchat-line { margin-top: 0.45rem; }
+.helpchat-list-items { margin: 0.3rem 0; padding-left: 1.15rem; display: grid; gap: 0.2rem; }
+.helpchat-msg strong { font-weight: 700; }
+/* A question that didn't get an answer */
+.helpchat-failed { opacity: 0.6; }
+.helpchat-error p { margin: 0 0 0.4rem; }
+.helpchat-error .btn { background: #fff; }

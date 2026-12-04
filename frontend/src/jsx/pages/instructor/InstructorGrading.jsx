@@ -45,7 +45,10 @@ export default function InstructorGrading() {
                   <span className="tag">
                     {grading.registrationOpen ? `Applications close ${shortDate(grading.closesOn)}` : "Applications closed"}
                   </span>
-                  {grading.isExaminer && <span className="tag examiner-tag">You're the examiner</span>}
+                  {grading.isExaminer && (
+                    <span className="tag examiner-tag">{grading.isChief ? "You're the chief examiner" : "You're on the panel"}</span>
+                  )}
+                  {grading.isPrivate && <span className="tag">Private grading</span>}
                   <h3 className="instructor-card-title">{gradingDay(grading.date)}</h3>
                   <dl className="details">
                     <div><dt>Time</dt><dd>{formatTime(grading.startTime)}</dd></div>
@@ -64,7 +67,12 @@ export default function InstructorGrading() {
                   </dl>
                   <div className="offer-actions">
                     {grading.isExaminer && (
-                      <Link to={`/instructor/gradings/${grading.id}/assess`} className="btn btn-primary btn-small">
+                      <Link to={`/instructor/gradings/${grading.id}/panel`} className="btn btn-primary btn-small">
+                        Panel Overview
+                      </Link>
+                    )}
+                    {grading.isExaminer && (
+                      <Link to={`/instructor/gradings/${grading.id}/assess`} className="btn btn-outline btn-small">
                         Assess Candidates
                       </Link>
                     )}

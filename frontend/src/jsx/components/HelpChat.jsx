@@ -40,20 +40,45 @@ function AssistantIcon({ size = 24 }) {
   );
 }
 
-// Turns [label](/path) in a reply into in-app links. The server only lets
-// through paths to our own pages, and this checks again.
-function Reply({ text }) {
+// Turns [label](/path) into in-app links (the server only lets through
+// paths to our own pages, and this checks again) and **text** into bold.
+function inline(text, keyBase) {
   const parts = [];
-  const pattern = /\[([^\]]+)\]\((\/[a-z-]*)\)/g;
+  const pattern = /\[([^\]]+)\]\((\/[a-z-]*)\)|\*\*([^*]+)\*\*/g;
   let last = 0;
   let match;
   while ((match = pattern.exec(text)) !== null) {
     if (match.index > last) parts.push(text.slice(last, match.index));
-    parts.push(<Link key={match.index} to={match[2]}>{match[1]}</Link>);
+    const key = `${keyBase}-${match.index}`;
+    parts.push(match[1] ? <Link key={key} to={match[2]}>{match[1]}</Link> : <strong key={key}>{match[3]}</strong>);
     last = match.index + match[0].length;
   }
   if (last < text.length) parts.push(text.slice(last));
-  return <>{parts.map((p, i) => <Fragment key={i}>{p}</Fragment>)}</>;
+  return parts;
+}
+
+// A reply as paragraphs and bullet lists ("• ", "- " or "* " lines).
+function Reply({ text }) {
+  const blocks = [];
+  let list = null;
+  text.split("\n").forEach((raw, i) => {
+    const line = raw.trim();
+    const bullet = line.match(/^(?:[•*-]|\d+[.)])\s+(.*)$/);
+    if (bullet) {
+      if (!list) { list = []; blocks.push({ list }); }
+      list.push(bullet[1]);
+      return;
+    }
+    list = null;
+    if (line) blocks.push({ text: line.replace(/^#+\s*/, ""), i });
+  });
+  return (
+    <>
+      {blocks.map((b, i) => (b.list
+        ? <ul key={i} className="helpchat-list-items">{b.list.map((item, j) => <li key={j}>{inline(item, `${i}-${j}`)}</li>)}</ul>
+        : <span key={i} className="helpchat-line">{inline(b.text, i)}</span>))}
+    </>
+  );
 }
 
 // The conversation is kept in sessionStorage, so it survives a page refresh
@@ -166,15 +191,19 @@ export default function HelpChat() {
     if (!question || busy) return;
     setError("");
     setInput("");
-    // Only the text goes back to the server, not the old suggestions.
-    const history = messages.map((m) => ({ role: m.role, text: m.text }));
-    setMessages([...messages, { role: "user", text: question }]);
+    // Only answered messages go back to the server (no failed questions, no suggestions).
+    const kept = messages.filter((m) => !m.failed);
+    const history = kept.map((m) => ({ role: m.role, text: m.text }));
+    setMessages([...kept, { role: "user", text: question }]);
     setBusy(true);
     try {
       const { reply, suggestions } = await askChatbot(question, history);
       setMessages((m) => [...m, { role: "model", text: reply, suggestions: Array.isArray(suggestions) ? suggestions : [] }]);
     } catch (err) {
       setError(err.message);
+      // Mark the question as not answered, so it can be retried and isn't
+      // sent as part of the conversation later.
+      setMessages((m) => m.map((msg, i) => (i === m.length - 1 && msg.role === "user" ? { ...msg, failed: true } : msg)));
     } finally {
       setBusy(false);
     }
@@ -224,9 +253,9 @@ export default function HelpChat() {
                 </div>
               )}
               {messages.map((m, i) => (
-                <p key={i} className={`helpchat-msg helpchat-${m.role === "user" ? "user" : "bot"}`}>
+                <div key={i} className={`helpchat-msg helpchat-${m.role === "user" ? "user" : "bot"}${m.failed ? " helpchat-failed" : ""}`}>
                   {m.role === "user" ? m.text : <Reply text={m.text} />}
-                </p>
+                </div>
               ))}
               {/* Follow-up questions under the latest answer: tap to ask. */}
               {!busy && last?.role === "model" && last.suggestions?.length > 0 && (
@@ -237,7 +266,17 @@ export default function HelpChat() {
                 </div>
               )}
               {busy && <p className="helpchat-msg helpchat-bot helpchat-typing">Tomo is thinking…</p>}
-              {error && <p className="helpchat-error" role="alert">{error}</p>}
+              {error && (
+                <div className="helpchat-error" role="alert">
+                  <p>{error}</p>
+                  {last?.failed && (
+                    <button type="button" className="btn btn-outline btn-small" disabled={busy}
+                            onClick={() => { const text = last.text; setMessages((m) => m.slice(0, -1)); send(text); }}>
+                      Try again
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

@@ -25,9 +25,15 @@ export async function askGemini({ systemInstruction, history }) {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     // Google's status and message only (never the key).
-    throw new Error(`Gemini API error ${response.status}: ${body.error?.message || "no details"}`);
+    const err = new Error(`Gemini API error ${response.status}: ${body.error?.message || "no details"}`);
+    err.status = response.status;
+    throw err;
   }
   const text = (body.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
-  if (!text) throw new Error(`Gemini returned no text (finishReason: ${body.candidates?.[0]?.finishReason || "unknown"})`);
+  if (!text) {
+    const err = new Error(`Gemini returned no text (finishReason: ${body.candidates?.[0]?.finishReason || "unknown"})`);
+    err.emptyReply = true;
+    throw err;
+  }
   return text;
 }
