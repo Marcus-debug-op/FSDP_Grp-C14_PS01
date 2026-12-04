@@ -306,6 +306,26 @@ export function gradingResultReleased(r) {
   });
 }
 
+// The student meets every requirement for their next belt. Told once per belt (dedupe key).
+// details = { belt: { id, name }, grading: assess().nextGrading or null, fee: { amountCents } or null }
+export function gradingEligible(studentId, { belt, grading, fee }) {
+  const ready = `You now meet every requirement for your ${belt.name} grading.`;
+  const when = !grading
+    ? "No grading is scheduled yet. The date will appear on your Grading page as soon as there is one."
+    : grading.registrationOpen
+      ? `The next grading is on ${longDate(grading.gradingDate)}${grading.centreName ? ` at ${grading.centreName}` : ""}. Apply by ${longDate(grading.registrationClosesOn)}.`
+      : `Applications for the grading on ${longDate(grading.gradingDate)} have closed. The next one will appear on your Grading page.`;
+  const feeLine = grading?.registrationOpen && fee ? [`The exam fee is ${money(fee.amountCents)}, paid when you apply.`] : [];
+  return notify({
+    userId: studentId,
+    type: "grading_eligible",
+    title: `You're ready to grade for ${belt.name}`,
+    body: `${ready} ${when}`,
+    dedupeKey: `grading-eligible:${studentId}:${belt.id}`,
+    email: {
+      subject: `You're ready for your ${belt.name} grading`,
+      paragraphs: [ready, when, ...feeLine],
+      button: { label: "Go to Grading", path: "/grading" },
 function gradingWhen(session) {
   return `${longDate(session.gradingDate)} at ${clock(session.startTime)}, ${session.centre.name}`;
 }

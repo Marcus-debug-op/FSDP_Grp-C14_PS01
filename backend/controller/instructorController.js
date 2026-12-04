@@ -6,6 +6,7 @@ import { notify } from "../model/notificationModel.js";
 import { sendOfferDeclinedNotice } from "../model/lessonOfferModel.js";
 import { longDate, clock } from "../utils/notices.js";
 import { listClosures } from "../model/closureModel.js";
+import { checkEligibleNotices } from "./gradingController.js";
 import { findSession as findGradingSession, listPanelCandidates } from "../model/adminGradingModel.js";
 import { toCandidate, candidateCounts } from "../utils/gradingPanel.js";
 
@@ -577,6 +578,8 @@ export async function saveAttendance(req, res, next) {
     }
 
     await Instructor.saveAttendance(session.id, req.user.id, records);
+    // FSDP-124: "ready to grade" notice for students now marked present. Not awaited, never throws.
+    checkEligibleNotices(records.filter((r) => r.status === "present" || r.status === "late").map((r) => r.studentId));
 
     const updated = await Instructor.getRoster(session.id);
     res.json({ session: publicRosterSession(session), roster: updated.map(publicRosterStudent) });

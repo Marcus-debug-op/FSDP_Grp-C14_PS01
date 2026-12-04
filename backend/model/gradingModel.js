@@ -158,6 +158,18 @@ export async function findApplicationForSession(userId, gradingSessionId) {
   return result.rows[0];
 }
 
+// Live application for this belt at any grading, past or upcoming
+// (so a student waiting for results isn't told "you're ready to grade").
+export async function hasAppliedForBelt(userId, beltId) {
+  const result = await pool.query(
+    `SELECT EXISTS (SELECT 1 FROM grading_applications
+                    WHERE student_id = $1 AND target_belt_id = $2
+                      AND status NOT IN ('withdrawn', 'rejected')) AS applied`,
+    [userId, beltId]
+  );
+  return result.rows[0].applied;
+}
+
 // ---------------------------------------------------------------------
 // apply for grading and pay the exam fee
 // ---------------------------------------------------------------------
