@@ -124,3 +124,9 @@ export const getGradingSessions = () => request("/grading-sessions");
 export const createGradingSession = (session) =>
   request("/grading-sessions", { method: "POST", body: session }).then((d) => d.session);
 export const getGradingApplications = (id) => request(`/grading-sessions/${id}/applications`);
+export const getGradingPanel = (id) => request(`/grading-sessions/${id}/panel`);
+export const setGradingPanel = (id, panel) =>
+  request(`/grading-sessions/${id}/panel`, { method: "PUT", body: panel }).then((d) => d.session);
+export const getPanelAvailability = (query) => request("/grading-panel/availability", { query });
+export const getPrivateGradingStanding = (studentId) => request("/private-gradings/standing", { query: { studentId } });
+export const createPrivateGrading = (grading) => request("/private-gradings", { method: "POST", body: grading });

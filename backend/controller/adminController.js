@@ -7,8 +7,11 @@ import * as Holidays from "../model/holidayModel.js";
 import { announceClosure } from "../utils/closureNotices.js";
 import { closeHoliday, applyHolidayClosures, syncHolidays } from "../utils/holidaySync.js";
 import { sendOfferNotice } from "../model/lessonOfferModel.js";
-import { privateLessonScheduled, privateLessonClosed, lessonCancelled } from "../utils/notices.js";
+import {
+  privateLessonScheduled, privateLessonClosed, lessonCancelled, gradingPanelChanged, privateGradingScheduled, clock,
+} from "../utils/notices.js";
 import { addDays, dateFromToday, isValidDate, isValidTime, mondayOf } from "../utils/schedule.js";
+import { checkEligibility, toCandidate, candidateCounts } from "../utils/gradingPanel.js";
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -361,6 +364,29 @@ export const listCoverRequests = handle(async (req, res) => {
   res.json({ view, ...(await Cover.listCoverRequests(view)) });
 });
 
+function coverFit(row, session) {
+  const teachesHere = Boolean(row?.teaches_here);
+  const taughtClass = (row?.taught_class ?? 0) > 0 || Boolean(row?.usual_instructor);
+  const covers = row?.covers_this_month ?? 0;
+  const reasons = [];
+  if (teachesHere) reasons.push(`Teaches at ${session.centre.name}`);
+  if (taughtClass) reasons.push(`Has taught ${session.title} before`);
+  reasons.push(covers === 0 ? "No covers this month" : `${plural(covers, "cover", "covers")} this month`);
+  return { teachesHere, taughtClass, coversThisMonth: covers, score: (teachesHere ? 2 : 0) + (taughtClass ? 1 : 0), reasons };
+}
+
+function rankForCover(instructors) {
+  const pickable = (i) => i.isFree && !i.declined;
+  const sorted = [...instructors].sort((a, b) =>
+    Number(pickable(b)) - Number(pickable(a))
+    || b.fit.score - a.fit.score
+    || a.fit.coversThisMonth - b.fit.coversThisMonth
+    || a.name.localeCompare(b.name)
+  );
+  const top = sorted.find(pickable);
+  return sorted.map((i) => ({ ...i, suggested: i === top }));
+}
+
 export const getCoverAvailability = handle(async (req, res) => {
   const request = await Cover.findCoverRequest(parseId(req.params.id, "Cover request"));
   if (!request) throw notFound("Cover request not found.");
@@ -373,11 +399,12 @@ export const getCoverAvailability = handle(async (req, res) => {
     centreId: session.centre.id,
     excludeSessionId: session.id,
   });
-  res.json({
-    instructors: instructors
-      .filter((i) => i.id !== request.originalInstructor.id && i.id !== request.teachingInstructor.id)
-      .map((i) => ({ ...i, declined: declinedIds.has(i.id) })),
-  });
+  const fit = await Cover.listCoverFit(session.id);
+  const candidates = instructors
+    .filter((i) => i.id !== request.originalInstructor.id && i.id !== request.teachingInstructor.id)
+    .map((i) => ({ ...i, declined: declinedIds.has(i.id), fit: coverFit(fit.get(i.id), session) }));
+  const ranked = rankForCover(candidates);
+  res.json({ instructors: ranked, suggestedId: ranked.find((i) => i.suggested)?.id ?? null });
 });
 
 export const offerCover = handle(async (req, res) => {
@@ -412,57 +439,7 @@ export const cancelCoverLesson = handle(async (req, res) => {
   });
 });
 
-function plural(n, one, many) {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
-const CHILDREN_GRADING_AGE_LIMIT = 13;
-
-function checkEligibility(row, session) {
-  const reasons = [];
-  const age = row.age_on_grading_date;
-  const classes = { have: row.classes_since_belt ?? 0, need: row.min_classes_at_rank ?? 0 };
-  const months = { have: row.months_at_belt ?? 0, need: row.min_months_at_rank ?? 0 };
-
-  if (!row.current_belt_id) {
-    reasons.push("No belt recorded for this student yet");
-  } else if (!row.next_belt_id) {
-    reasons.push(`Already at ${row.current_belt_name}, the highest belt on record`);
-  } else {
-    if (row.target_belt_id !== row.next_belt_id) {
-      reasons.push(`Applied for ${row.target_belt_name}, but their next belt is ${row.next_belt_name}`);
-    }
-    if (classes.have < classes.need) {
-      reasons.push(`${plural(classes.need - classes.have, "more class", "more classes")} needed (${classes.have} of ${classes.need})`);
-    }
-    if (months.have < months.need) {
-      reasons.push(`${plural(months.need - months.have, "more month", "more months")} at ${row.current_belt_name} needed (${months.have} of ${months.need})`);
-    }
-  }
-
-  const { minBelt, maxBelt } = session;
-  const belowRange = minBelt && row.target_belt_rank < minBelt.rankOrder;
-  const aboveRange = maxBelt && row.target_belt_rank > maxBelt.rankOrder;
-  if (belowRange || aboveRange) {
-    reasons.push(`This grading is for ${minBelt ? minBelt.name : "any belt"} to ${maxBelt ? maxBelt.name : "any belt"} only`);
-  }
-  if (row.target_ladder === "children" && age !== null && age >= CHILDREN_GRADING_AGE_LIMIT) {
-    reasons.push(`Will be ${age} on the grading date. Children's grading stops at ${CHILDREN_GRADING_AGE_LIMIT}, so they need an adult belt`);
-  }
-  if (!row.member_on_grading_date) {
-    reasons.push("No active membership on the grading date");
-  }
-
-  return {
-    eligible: reasons.length === 0,
-    reasons,
-    classes,
-    months,
-    membershipActive: row.member_on_grading_date,
-    ageOnGradingDate: age,
-    ladder: row.target_ladder,
-  };
-}
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function toApplication(row, session) {
   return {
@@ -485,6 +462,177 @@ export const listGradingSessions = handle(async (req, res) => {
   });
 });
 
+const MAX_PANEL_MEMBERS = 3;
+
+function panelInput(body) {
+  const examinerId = optionalId(body.examinerId, "Chief examiner") || null;
+  const raw = Array.isArray(body.panelIds) ? body.panelIds : [];
+  const panelIds = [...new Set(raw.map((id) => parseId(id, "Panel member")))].filter((id) => id !== examinerId);
+  if (panelIds.length > MAX_PANEL_MEMBERS) throw badRequest(`A panel can have up to ${MAX_PANEL_MEMBERS} instructors besides the chief examiner.`);
+  if (panelIds.length > 0 && !examinerId) throw badRequest("Please choose a chief examiner before adding panel members.");
+  return { examinerId, panelIds };
+}
+
+function gradingEnd(startTime) {
+  const [h, m] = startTime.split(":").map(Number);
+  const total = Math.min(h * 60 + m + Lessons.GRADING_HOURS * 60, 23 * 60 + 59);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+async function panelAvailability({ date, startTime, centreId, gradingId = null }) {
+  const instructors = await Lessons.listInstructorAvailability({ date, startTime, endTime: gradingEnd(startTime), centreId });
+  return instructors.map((i) => {
+    const conflicts = i.conflicts.filter((c) => !(c.kind === "grading" && c.refId === gradingId));
+    return { ...i, isFree: conflicts.length === 0, conflicts };
+  });
+}
+
+async function assertPanelFree({ date, startTime, centreId, gradingId = null }, ids) {
+  if (ids.length === 0) return;
+  const availability = await panelAvailability({ date, startTime, centreId, gradingId });
+  const found = new Map(availability.map((i) => [i.id, i]));
+  for (const id of ids) {
+    const instructor = found.get(id);
+    if (!instructor) throw badRequest("Every panel member must be an instructor.");
+    if (!instructor.isFree) {
+      const c = instructor.conflicts[0];
+      const travel = c.travelOnly ? ", too close to travel between dojos" : "";
+      throw new HttpError(
+        409,
+        `${instructor.name} isn't free for this grading. They have ${c.kind === "grading" ? "another grading" : c.label} at ${c.centreName}, ${clock(c.startTime)} to ${clock(c.endTime)}${travel}.`
+      );
+    }
+  }
+}
+
+function announcePanel(session, { oldExaminerId = null, oldMemberIds = [] } = {}) {
+  const before = new Set([oldExaminerId, ...oldMemberIds].filter(Boolean));
+  const memberIds = session.panel.map((p) => p.id);
+  const now = new Set([session.examiner?.id, ...memberIds].filter(Boolean));
+  if (session.examiner && session.examiner.id !== oldExaminerId) gradingPanelChanged(session.examiner.id, session, "chief");
+  for (const id of memberIds) if (!before.has(id)) gradingPanelChanged(id, session, "member");
+  for (const id of before) if (!now.has(id)) gradingPanelChanged(id, session, "removed");
+}
+
+export const getPanelAvailability = handle(async (req, res) => {
+  const date = validDate(req.query.date, "Grading date");
+  if (!isValidTime(req.query.startTime)) throw badRequest("Start time must be a valid time.");
+  const centreId = parseId(req.query.centreId, "Dojo");
+  const gradingId = optionalId(req.query.gradingId, "Grading") || null;
+  res.json({
+    hours: Lessons.GRADING_HOURS,
+    instructors: await panelAvailability({ date, startTime: req.query.startTime, centreId, gradingId }),
+  });
+});
+
+export const setGradingPanel = handle(async (req, res) => {
+  const session = await Grading.findSession(parseId(req.params.id, "Grading ID"));
+  if (!session) throw notFound("Grading session not found.");
+  if (!session.isUpcoming) throw new HttpError(409, "This grading has already taken place, so its panel can't change.");
+  const { examinerId, panelIds } = panelInput(req.body || {});
+  if (!examinerId) throw badRequest("Please choose a chief examiner.");
+  const slot = { date: session.gradingDate, startTime: session.startTime, centreId: session.centre.id, gradingId: session.id };
+  await assertPanelFree(slot, [examinerId, ...panelIds]);
+  const before = await Grading.setPanel(session.id, { examinerId, panelIds });
+  const updated = await Grading.findSession(session.id);
+  announcePanel(updated, before);
+  res.json({ session: updated });
+});
+
+export const getGradingPanel = handle(async (req, res) => {
+  const session = await Grading.findSession(parseId(req.params.id, "Grading ID"));
+  if (!session) throw notFound("Grading session not found.");
+  const candidates = (await Grading.listPanelCandidates(session.id)).map((row) => toCandidate(row, session, { withEmail: true }));
+  res.json({ session, candidates, counts: candidateCounts(candidates) });
+});
+
+function standingOf(row) {
+  const classes = { have: row.classes_since_belt ?? 0, need: row.min_classes_at_rank ?? 0 };
+  const months = { have: row.months_at_belt ?? 0, need: row.min_months_at_rank ?? 0 };
+  const reasons = [];
+  if (!row.current_belt_id) reasons.push("No belt recorded for this student yet");
+  else if (!row.next_belt_id) reasons.push(`Already at ${row.current_belt_name}, the highest belt on record`);
+  else {
+    if (classes.have < classes.need) reasons.push(`${plural(classes.need - classes.have, "more class", "more classes")} needed (${classes.have} of ${classes.need})`);
+    if (months.have < months.need) reasons.push(`${plural(months.need - months.have, "more month", "more months")} at ${row.current_belt_name} needed (${months.have} of ${months.need})`);
+  }
+  if (!row.member_today) reasons.push("No active membership");
+  return {
+    student: { id: row.student_id, name: row.student_name, homeDojo: row.home_dojo, homeCentreId: row.home_centre_id },
+    currentBelt: row.current_belt_name,
+    nextBelt: row.next_belt_id ? { id: row.next_belt_id, name: row.next_belt_name } : null,
+    classes,
+    months,
+    memberUntil: row.member_until,
+    ready: reasons.length === 0,
+    reasons,
+  };
+}
+
+export const getPrivateGradingStanding = handle(async (req, res) => {
+  const studentId = parseId(req.query.studentId, "Student");
+  const row = await Grading.findStudentStanding(studentId);
+  if (!row) throw notFound("Student not found.");
+  const upcoming = await Grading.findUpcomingGradingFor(studentId);
+  res.json({
+    standing: standingOf(row),
+    upcoming: upcoming && { id: upcoming.id, date: upcoming.grading_date, centre: upcoming.centre, isPrivate: upcoming.is_private },
+  });
+});
+
+export const createPrivateGrading = handle(async (req, res) => {
+  const body = req.body || {};
+  const today = singaporeToday();
+  const studentId = parseId(body.studentId, "Student");
+  const centreId = parseId(body.centreId, "Dojo");
+  const gradingDate = validDate(body.gradingDate, "Grading date");
+  if (gradingDate < today) throw badRequest("The grading date cannot be in the past.");
+  if (!isValidTime(body.startTime)) throw badRequest("Start time must be a valid time.");
+  const startTime = body.startTime;
+  const { examinerId, panelIds } = panelInput(body);
+  if (!examinerId) throw badRequest("Please choose a chief examiner.");
+  const privateNote = text(body.note, "Note to the student", { max: 500, required: false });
+  await assertOpen(gradingDate, centreId);
+
+  const [row, centre, upcoming] = await Promise.all([
+    Grading.findStudentStanding(studentId),
+    Grading.findActiveCentre(centreId),
+    Grading.findUpcomingGradingFor(studentId),
+  ]);
+  if (!row) throw notFound("Student not found.");
+  if (!centre) throw badRequest("Please choose an open dojo.");
+  const standing = standingOf(row);
+  if (!standing.nextBelt) throw new HttpError(409, standing.reasons[0] || "This student has no next belt to grade for.");
+  if (upcoming) {
+    throw new HttpError(
+      409,
+      upcoming.is_private
+        ? `${standing.student.name} already has a private grading on ${formatDay(upcoming.grading_date)}.`
+        : `${standing.student.name} has already applied for the grading on ${formatDay(upcoming.grading_date)} at ${upcoming.centre}.`
+    );
+  }
+  if (await Grading.findClashingSession({ centreId, gradingDate, startTime })) {
+    throw new HttpError(409, `There is already a grading at ${centre.name} at that date and time.`);
+  }
+  await assertPanelFree({ date: gradingDate, startTime, centreId }, [examinerId, ...panelIds]);
+
+  const session = await Grading.createSession({
+    centreId,
+    gradingDate,
+    startTime,
+    registrationClosesOn: gradingDate,
+    examinerId,
+    minBeltId: standing.nextBelt.id,
+    maxBeltId: standing.nextBelt.id,
+    panelIds,
+    privateStudentId: studentId,
+    privateNote: privateNote || null,
+  });
+  privateGradingScheduled(studentId, session, standing.nextBelt.name);
+  announcePanel(session);
+  res.status(201).json({ session, standing });
+});
+
 export const createGradingSession = handle(async (req, res) => {
   const body = req.body || {};
   const today = singaporeToday();
@@ -500,7 +648,7 @@ export const createGradingSession = handle(async (req, res) => {
   if (!body.minBeltId || !body.maxBeltId) throw badRequest("Please choose the belts being graded.");
   const minBeltId = parseId(body.minBeltId, "Lowest belt graded");
   const maxBeltId = parseId(body.maxBeltId, "Highest belt graded");
-  const examinerId = optionalId(body.examinerId, "Examiner") || null;
+  const { examinerId, panelIds } = panelInput(body);
   await assertOpen(gradingDate, centreId);
 
   const [centre, minBelt, maxBelt, examiner] = await Promise.all([
@@ -518,8 +666,10 @@ export const createGradingSession = handle(async (req, res) => {
   if (await Grading.findClashingSession({ centreId, gradingDate, startTime })) {
     throw new HttpError(409, `There is already a grading at ${centre.name} at that date and time.`);
   }
+  await assertPanelFree({ date: gradingDate, startTime, centreId }, [examinerId, ...panelIds].filter(Boolean));
 
-  const session = await Grading.createSession({ centreId, gradingDate, startTime, registrationClosesOn, examinerId, minBeltId, maxBeltId });
+  const session = await Grading.createSession({ centreId, gradingDate, startTime, registrationClosesOn, examinerId, minBeltId, maxBeltId, panelIds });
+  announcePanel(session);
   res.status(201).json({ session });
 });
 

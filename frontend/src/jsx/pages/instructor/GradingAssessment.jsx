@@ -173,7 +173,7 @@ export default function GradingAssessment() {
 
           {grading && (
             <>
-              <p className="eyebrow">You're the examiner</p>
+              <p className="eyebrow">{grading.isChief === false ? "You're on the panel" : "You're the examiner"}</p>
               <h1 className="roster-title">{gradingDay(grading.date)}</h1>
               <p className="lead">
                 {grading.centre}, {formatTime(grading.startTime)} · {candidates.length} approved{" "}

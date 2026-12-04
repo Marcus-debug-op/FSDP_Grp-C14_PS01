@@ -62,6 +62,11 @@ router.post("/cover-requests/:id/close", admin.closeCoverRequest);
 router.get("/grading-sessions", admin.listGradingSessions);
 router.post("/grading-sessions", admin.createGradingSession);
 router.get("/grading-sessions/:id/applications", admin.getGradingApplications);
+router.get("/grading-panel/availability", admin.getPanelAvailability);
+router.put("/grading-sessions/:id/panel", admin.setGradingPanel);
+router.get("/grading-sessions/:id/panel", admin.getGradingPanel);
+router.get("/private-gradings/standing", admin.getPrivateGradingStanding);
+router.post("/private-gradings", admin.createPrivateGrading);
 
 router.get("/attendance", admin.listAttendance);
 router.get("/attendance/sessions/:id", admin.getSessionAttendance);
