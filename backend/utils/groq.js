@@ -51,6 +51,10 @@ export async function askGroq({ systemInstruction, history }, retried = false) {
     throw new Error(`Groq API error ${response.status}: ${body.error?.message || "no details"}`);
   }
   const text = (body.choices?.[0]?.message?.content || "").trim();
-  if (!text) throw new Error(`Groq returned no text (finish_reason: ${body.choices?.[0]?.finish_reason || "unknown"})`);
+  if (!text) {
+    const err = new Error(`Groq returned no text (finish_reason: ${body.choices?.[0]?.finish_reason || "unknown"})`);
+    err.emptyReply = true;
+    throw err;
+  }
   return text;
 }

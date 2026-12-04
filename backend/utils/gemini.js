@@ -28,6 +28,10 @@ export async function askGemini({ systemInstruction, history }) {
     throw new Error(`Gemini API error ${response.status}: ${body.error?.message || "no details"}`);
   }
   const text = (body.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
-  if (!text) throw new Error(`Gemini returned no text (finishReason: ${body.candidates?.[0]?.finishReason || "unknown"})`);
+  if (!text) {
+    const err = new Error(`Gemini returned no text (finishReason: ${body.candidates?.[0]?.finishReason || "unknown"})`);
+    err.emptyReply = true;
+    throw err;
+  }
   return text;
 }
