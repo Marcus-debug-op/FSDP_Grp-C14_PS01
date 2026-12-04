@@ -107,14 +107,18 @@ function clashRule(centre, start, end) {
   };
 }
 
+export const GRADING_HOURS = 3;
+const GRADING_END = `(gs.start_time + INTERVAL '${GRADING_HOURS} hours')`;
+
 const SESSION_RULE = clashRule("ce.id", "cs.start_time", "cs.end_time");
+const GRADING_RULE = clashRule("ce.id", "gs.start_time", GRADING_END);
 const CLASS_RULE = clashRule("ce.id", "c.start_time", "c.end_time");
 const PRIVATE_RULE = clashRule("ce.id", "pl.start_time", "pl.end_time");
 
 const INSTRUCTOR_CONFLICTS = `
   SELECT cs.instructor_id, 'class' AS kind, c.title AS label, ce.name AS centre_name,
          to_char(cs.start_time, 'HH24:MI') AS start_time, to_char(cs.end_time, 'HH24:MI') AS end_time,
-         ${SESSION_RULE.travel}
+         ${SESSION_RULE.travel}, cs.id AS ref_id
   FROM class_sessions cs
   JOIN classes c ON c.id = cs.class_id
   JOIN centres ce ON ce.id = COALESCE(cs.centre_id, c.centre_id)
@@ -123,7 +127,7 @@ const INSTRUCTOR_CONFLICTS = `
   UNION ALL
   SELECT c.instructor_id, 'class', c.title, ce.name,
          to_char(c.start_time, 'HH24:MI'), to_char(c.end_time, 'HH24:MI'),
-         ${CLASS_RULE.travel}
+         ${CLASS_RULE.travel}, c.id
   FROM classes c
   JOIN centres ce ON ce.id = c.centre_id
   WHERE c.is_active AND c.day_of_week % 7 = EXTRACT(DOW FROM $1::date)
@@ -132,7 +136,7 @@ const INSTRUCTOR_CONFLICTS = `
   UNION ALL
   SELECT pl.instructor_id, 'private', 'Private lesson', ce.name,
          to_char(pl.start_time, 'HH24:MI'), to_char(pl.end_time, 'HH24:MI'),
-         ${PRIVATE_RULE.travel}
+         ${PRIVATE_RULE.travel}, pl.id
   FROM private_lessons pl
   JOIN centres ce ON ce.id = pl.centre_id
   WHERE pl.status = 'scheduled' AND pl.lesson_date = $1::date
@@ -142,17 +146,38 @@ const INSTRUCTOR_CONFLICTS = `
   UNION ALL
   SELECT lo.instructor_id, 'cover', 'Cover offer: ' || c.title, ce.name,
          to_char(cs.start_time, 'HH24:MI'), to_char(cs.end_time, 'HH24:MI'),
-         ${SESSION_RULE.travel}
+         ${SESSION_RULE.travel}, lo.id
   FROM lesson_offers lo
   JOIN class_sessions cs ON cs.id = lo.session_id
   JOIN classes c ON c.id = cs.class_id
   JOIN centres ce ON ce.id = COALESCE(cs.centre_id, c.centre_id)
   WHERE lo.status = 'pending' AND cs.session_date = $1::date AND cs.status <> 'cancelled'
     AND cs.id IS DISTINCT FROM $5::int
-    AND ${SESSION_RULE.where}`;
+    AND ${SESSION_RULE.where}
+  UNION ALL
+  SELECT panel.instructor_id, 'grading', 'Grading', ce.name,
+         to_char(gs.start_time, 'HH24:MI'), to_char(${GRADING_END}, 'HH24:MI'),
+         ${GRADING_RULE.travel}, gs.id
+  FROM grading_sessions gs
+  JOIN centres ce ON ce.id = gs.centre_id
+  JOIN LATERAL (
+    SELECT gs.examiner_id AS instructor_id
+    UNION
+    SELECT gpm.instructor_id FROM grading_panel_members gpm WHERE gpm.grading_session_id = gs.id
+  ) panel ON panel.instructor_id IS NOT NULL
+  WHERE gs.status <> 'cancelled' AND gs.grading_date = $1::date
+    AND ${GRADING_RULE.where}`;
 
 function toConflict(row) {
-  return { kind: row.kind, travelOnly: row.travel_only, label: row.label, centreName: row.centre_name, startTime: row.start_time, endTime: row.end_time };
+  return {
+    kind: row.kind,
+    refId: row.ref_id,
+    travelOnly: row.travel_only,
+    label: row.label,
+    centreName: row.centre_name,
+    startTime: row.start_time,
+    endTime: row.end_time,
+  };
 }
 
 export async function listInstructorAvailability({ date, startTime, endTime, centreId, excludeLessonId = null, excludeSessionId = null }) {
@@ -190,6 +215,7 @@ async function withTransaction(fn) {
 
 function describeClash(clash) {
   if (clash.kind === "private") return "a private lesson";
+  if (clash.kind === "grading") return "a grading";
   if (clash.kind === "cover") return `an unanswered cover offer for ${clash.label.replace("Cover offer: ", "")}`;
   return clash.label;
 }

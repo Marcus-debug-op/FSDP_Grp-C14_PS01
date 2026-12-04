@@ -5,6 +5,7 @@ import ScrollReveal from "../../components/ScrollReveal.jsx";
 import Dropdown from "../../components/Dropdown.jsx";
 import CancelBooking from "../../components/student/CancelBooking.jsx";
 import PrivateLessons from "../../components/student/PrivateLessons.jsx";
+import ClosureNotice from "../../components/ClosureNotice.jsx";
 import { getLessons, bookLesson, joinWaitlist, leaveWaitlist } from "../../../js/services/lessonService.js";
 import { formatTime, formatDayHeading, formatShortDate } from "../../../js/utils/formatters.js";
 import "../../../css/content.css";
@@ -475,6 +476,11 @@ export default function BookLessons() {
 
         {data && (
           <div aria-live="polite" aria-busy={loading}>
+            <ClosureNotice
+              closures={data.closures}
+              title="Dojo closures in the next two weeks"
+              note="Lessons on these days are cancelled, and anyone who booked has had their credits returned."
+            />
             {showPrivate && <h2 className="bk-sub">Your booked 1-on-1 sessions, next two weeks</h2>}
             <p className="result-count">
               {loading ? "Updating..." : `Showing ${plural(lessons.length, "lesson")}`}

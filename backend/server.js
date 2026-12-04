@@ -7,12 +7,15 @@ import studentRoutes from "./routes/studentRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
 import { stripeWebhook } from "./controller/paymentController.js";
 import adminRoutes from "./routes/adminRoutes.js";
+import existingMemberRoutes from "./routes/existingMemberRoutes.js";
 import beltRoutes from "./routes/beltRoutes.js";
 import instructorRoutes from "./routes/instructorRoutes.js";
 import publicClassRoutes from "./routes/publicClassRoutes.js";
 import registrationRoutes from "./routes/registrationRoutes.js";
-import gradingRoutes from "./routes/gradingRoutes.js"; 
+import gradingRoutes from "./routes/gradingRoutes.js";
+import gradingResultRoutes from "./routes/gradingResultRoutes.js"; // FSDP-106
 import sessionRoutes from "./routes/sessionRoutes.js";
+import { startHolidaySync } from "./utils/holidaySync.js";
 
 
 dotenv.config();
@@ -47,11 +50,14 @@ app.use("/api/auth", authRoutes);
 app.use("/api/student", studentRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/registration", registrationRoutes);
+// Admin adds existing members (FSDP-87). Before /api/admin so it is matched first.
+app.use("/api/admin/existing-members", existingMemberRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/belts", beltRoutes);
 app.use("/api/instructor", instructorRoutes);
 app.use("/api/classes", publicClassRoutes);
-app.use("/api/grading", gradingRoutes);  
+app.use("/api/grading", gradingRoutes);
+app.use("/api/grading-results", gradingResultRoutes); // FSDP-106: admin / chief examiner releases results
 app.use("/api/sessions", sessionRoutes);
 
 // Unknown address
@@ -64,4 +70,7 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`API running on http://localhost:${PORT}`));
+app.listen(PORT, () => {
+  console.log(`API running on http://localhost:${PORT}`);
+  if (process.env.HOLIDAY_SYNC !== "off") startHolidaySync();
+});

@@ -6,6 +6,7 @@ import InstructorNavbar from "../../components/InstructorNavbar.jsx";
 import BackButton from "../../components/BackButton.jsx";
 import ReadinessRow from "../../components/ReadinessRow.jsx";
 import SignaturePad from "../../components/SignaturePad.jsx";
+import GradingSheet from "../../components/GradingSheet.jsx";
 import { gradingDay } from "./InstructorGrading.jsx";
 import "../../../css/auth.css";
 import "../../../css/instructor.css";
@@ -87,7 +88,9 @@ function AssessmentForm({ gradingId, candidate, canAssess, onSaved }) {
             ))}
           </div>
 
-          <label className="assess-label" htmlFor="assess-feedback">Feedback</label>
+          <label className="assess-label" htmlFor="assess-feedback">
+            Feedback {result === "fail" ? "(needed for a Fail)" : "(optional for a Pass)"}
+          </label>
           <textarea
             id="assess-feedback"
             className="assess-feedback"
@@ -122,12 +125,19 @@ function AssessmentForm({ gradingId, candidate, canAssess, onSaved }) {
   );
 }
 
-// FSDP-18 / FSDP-75: the examiner's page for one grading. Lists every approved
-// candidate with how far their assessment has got, and opens the form for one.
+const MODES = [
+  { value: "sheet", label: "Grading sheet", help: "Everyone in one table. Best for big gradings." },
+  { value: "single", label: "One at a time", help: "Open each candidate's full form. Best for small or 1-on-1 gradings." },
+];
+
+// FSDP-18 / FSDP-75: the examiner's page for one grading. Two ways to grade:
+// the grading sheet (every candidate in one table, one signature for the lot),
+// or one at a time (a list, and the full form for one candidate).
 export default function GradingAssessment() {
   const { id } = useParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const [mode, setMode] = useState("sheet");
   const [selectedId, setSelectedId] = useState(null);
   const formRef = useRef(null);
 
@@ -136,6 +146,7 @@ export default function GradingAssessment() {
   }, [id]);
 
   function open(applicationId) {
+    setMode("single");
     setSelectedId(applicationId);
     const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setTimeout(() => formRef.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" }), 0);
@@ -162,7 +173,7 @@ export default function GradingAssessment() {
 
           {grading && (
             <>
-              <p className="eyebrow">You're the examiner</p>
+              <p className="eyebrow">{grading.isChief === false ? "You're on the panel" : "You're the examiner"}</p>
               <h1 className="roster-title">{gradingDay(grading.date)}</h1>
               <p className="lead">
                 {grading.centre}, {formatTime(grading.startTime)} · {candidates.length} approved{" "}
@@ -174,8 +185,34 @@ export default function GradingAssessment() {
               )}
               {!data.canAssess && <p className="notice">Assessments open on the grading day. You can look through the candidates until then.</p>}
 
+              {candidates.length > 0 && (
+                <div className="history-period grading-modes" role="group" aria-label="How to grade">
+                  {MODES.map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      className="btn btn-outline btn-small"
+                      aria-pressed={mode === m.value}
+                      title={m.help}
+                      onClick={() => setMode(m.value)}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {candidates.length > 0 && <p className="trends-note">{MODES.find((m) => m.value === mode).help}</p>}
+
               {candidates.length === 0 ? (
                 <p className="notice readiness-empty">No candidates have been approved for this grading yet.</p>
+              ) : mode === "sheet" ? (
+                <GradingSheet
+                  gradingId={grading.id}
+                  candidates={candidates}
+                  canAssess={data.canAssess}
+                  onChange={(updated) => setData({ ...data, candidates: updated })}
+                  onOpen={open}
+                />
               ) : (
                 <ul className="check-on-list candidate-list">
                   {candidates.map((candidate) => {
@@ -200,7 +237,7 @@ export default function GradingAssessment() {
               )}
 
               <div ref={formRef} className="assess-anchor">
-                {selected && (
+                {mode === "single" && selected && (
                   <AssessmentForm
                     key={selected.applicationId}
                     gradingId={grading.id}

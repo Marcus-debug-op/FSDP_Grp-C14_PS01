@@ -42,7 +42,9 @@ export async function listClassesOn(instructorId, date) {
   return result.rows;
 }
 
-// The instructor's classes between two dates, for the calendar.
+// The instructor's classes between two dates, for the calendar, with how many
+// students got each attendance mark (FSDP-13) and how many booked students
+// nobody has marked yet.
 export async function listClassesBetween(instructorId, from, to) {
   const result = await pool.query(
     `SELECT cs.id, cl.title, ce.name AS centre,
@@ -51,11 +53,24 @@ export async function listClassesBetween(instructorId, from, to) {
             to_char(cs.end_time, 'HH24:MI') AS end_time,
             cs.status,${MOVED_FIELDS},
             ${ATTENDANCE_CLOSED} AS attendance_closed,
+            ((cs.session_date + cs.start_time) AT TIME ZONE 'Asia/Singapore') <= NOW() AS has_started,
             (SELECT COUNT(*)::int FROM bookings b
              WHERE b.session_id = cs.id AND b.status = 'booked') AS booked,
-            (SELECT COUNT(*)::int FROM attendance a WHERE a.session_id = cs.id) AS marked
+            marks.marked, marks.present, marks.late, marks.absent, marks.excused,
+            (SELECT COUNT(*)::int FROM bookings b
+             WHERE b.session_id = cs.id AND b.status = 'booked'
+               AND NOT EXISTS (SELECT 1 FROM attendance x
+                               WHERE x.session_id = cs.id AND x.student_id = b.student_id)) AS not_marked
      FROM class_sessions cs
      JOIN classes cl ON cl.id = cs.class_id${SESSION_DOJO_JOIN}
+     CROSS JOIN LATERAL (
+       SELECT COUNT(*)::int AS marked,
+              COUNT(*) FILTER (WHERE a.status = 'present')::int AS present,
+              COUNT(*) FILTER (WHERE a.status = 'late')::int AS late,
+              COUNT(*) FILTER (WHERE a.status = 'absent')::int AS absent,
+              COUNT(*) FILTER (WHERE a.status = 'excused')::int AS excused
+       FROM attendance a WHERE a.session_id = cs.id
+     ) marks
      WHERE cs.instructor_id = $1
        AND cs.session_date BETWEEN $2::date AND $3::date
        AND cs.status <> 'cancelled'
@@ -135,7 +150,10 @@ export async function markPrivateLesson(lessonId, instructorId, status) {
   return { lesson };
 }
 
-// Gradings this instructor is examining between two dates.
+const ON_PANEL = `(gs.examiner_id = $1 OR EXISTS (
+  SELECT 1 FROM grading_panel_members gpm WHERE gpm.grading_session_id = gs.id AND gpm.instructor_id = $1))`;
+
+// Gradings this instructor is examining or on the panel for, between two dates.
 export async function listGradingsBetween(instructorId, from, to) {
   const result = await pool.query(
     `SELECT gs.id, ce.name AS centre,
@@ -143,7 +161,7 @@ export async function listGradingsBetween(instructorId, from, to) {
             to_char(gs.start_time, 'HH24:MI') AS start_time
      FROM grading_sessions gs
      JOIN centres ce ON ce.id = gs.centre_id
-     WHERE gs.examiner_id = $1
+     WHERE ${ON_PANEL}
        AND gs.grading_date BETWEEN $2::date AND $3::date
        AND gs.status <> 'cancelled'
      ORDER BY gs.grading_date, gs.start_time`,
@@ -295,7 +313,9 @@ export async function listUpcomingGradings(instructorId) {
                AND ga.instructor_approved_at IS NULL
                AND ga.student_id IN (SELECT student_id FROM my_students)) AS my_awaiting,
             -- FSDP-18: the admin picked this instructor as the grading's examiner.
-            (gs.examiner_id = $1) AS is_examiner,
+            ${ON_PANEL} AS is_examiner,
+            (gs.examiner_id = $1) AS is_chief,
+            (gs.private_student_id IS NOT NULL) AS is_private,
             -- Everyone in the grading, not just this instructor's students (shown to the examiner).
             (SELECT COUNT(*)::int FROM grading_applications ga
              WHERE ga.grading_session_id = gs.id AND ${LIVE_APPLICATION}) AS all_applicants,
@@ -308,7 +328,7 @@ export async function listUpcomingGradings(instructorId) {
      WHERE gs.status <> 'cancelled'
        AND (gs.grading_date >= ${TODAY}
             -- The examiner keeps a grading for ${EXAMINER_DAYS_AFTER} days after it, to finish assessing.
-            OR (gs.examiner_id = $1 AND gs.grading_date >= ${TODAY} - ${EXAMINER_DAYS_AFTER}))
+            OR (${ON_PANEL} AND gs.grading_date >= ${TODAY} - ${EXAMINER_DAYS_AFTER}))
      ORDER BY gs.grading_date, gs.start_time`,
     [instructorId]
   );
@@ -325,6 +345,9 @@ export async function findGrading(gradingId) {
             gs.registration_closes_on >= ${TODAY} AS registration_open,
             (gs.status = 'scheduled' AND gs.grading_date >= ${TODAY}) AS is_upcoming,
             gs.examiner_id,
+            ARRAY(SELECT gs.examiner_id WHERE gs.examiner_id IS NOT NULL
+                  UNION SELECT gpm.instructor_id FROM grading_panel_members gpm WHERE gpm.grading_session_id = gs.id) AS panel_ids,
+            (gs.private_student_id IS NOT NULL) AS is_private,
             (gs.grading_date <= ${TODAY}) AS has_started
      FROM grading_sessions gs
      JOIN centres ce ON ce.id = gs.centre_id
@@ -568,42 +591,66 @@ export async function respondToOffer(offerId, instructorId, accept, note) {
 }
 
 // ---------------------------------------------------------------------
-// Student training progress (FSDP-21)
+// Attendance history (FSDP-13): one student's lessons with this instructor
 // ---------------------------------------------------------------------
 
-// A student's most recent lessons with this instructor, newest first: group
-// classes they booked or were marked for, and private lessons that were marked.
-// status: present / late / absent / excused, or not_marked for a booked class
-// nobody marked.
-export async function listRecentLessonsWithMe(instructorId, studentId, limit = 10) {
+// A lesson counts as past once it has started.
+const CLASS_STARTED = "((cs.session_date + cs.start_time) AT TIME ZONE 'Asia/Singapore') <= NOW()";
+const PRIVATE_STARTED = "((pl.lesson_date + pl.start_time) AT TIME ZONE 'Asia/Singapore') <= NOW()";
+
+// A private lesson's status as an attendance mark. 'scheduled' after the lesson
+// has started means nobody marked it yet.
+const PRIVATE_AS_MARK = `CASE pl.status WHEN 'completed' THEN 'present'
+                                        WHEN 'no_show' THEN 'absent'
+                                        ELSE 'not_marked' END`;
+
+// One student's past lessons with this instructor between two dates (null = no
+// limit on that side): group classes they booked or were marked for, and private lessons.
+// status: present / late / absent / excused, or not_marked.
+const STUDENT_LESSONS = `
+  SELECT 'class' AS kind, cs.id, cl.title, ce.name AS centre,
+         cs.session_date AS day, cs.start_time AS starts,
+         to_char(cs.session_date, 'YYYY-MM-DD') AS lesson_date,
+         to_char(cs.start_time, 'HH24:MI') AS start_time,
+         COALESCE(a.status, 'not_marked') AS status
+  FROM class_sessions cs
+  JOIN classes cl ON cl.id = cs.class_id
+  JOIN centres ce ON ce.id = COALESCE(cs.centre_id, cl.centre_id)
+  LEFT JOIN attendance a ON a.session_id = cs.id AND a.student_id = $2
+  WHERE cs.instructor_id = $1 AND cs.status <> 'cancelled' AND ${CLASS_STARTED}
+    AND cs.session_date BETWEEN COALESCE($3::date, '-infinity'::date) AND COALESCE($4::date, 'infinity'::date)
+    AND (a.id IS NOT NULL OR EXISTS (SELECT 1 FROM bookings b
+         WHERE b.session_id = cs.id AND b.student_id = $2 AND b.status = 'booked'))
+  UNION ALL
+  SELECT 'private', pl.id, 'Private lesson', ce.name,
+         pl.lesson_date, pl.start_time,
+         to_char(pl.lesson_date, 'YYYY-MM-DD'), to_char(pl.start_time, 'HH24:MI'),
+         ${PRIVATE_AS_MARK}
+  FROM private_lessons pl
+  JOIN centres ce ON ce.id = pl.centre_id
+  WHERE pl.instructor_id = $1 AND pl.student_id = $2
+    AND pl.status IN ('scheduled', 'completed', 'no_show')
+    AND ${PRIVATE_ACCEPTED} AND ${PRIVATE_STARTED}
+    AND pl.lesson_date BETWEEN COALESCE($3::date, '-infinity'::date) AND COALESCE($4::date, 'infinity'::date)`;
+
+// A page of a student's lessons, newest first.
+export async function listStudentLessons(instructorId, studentId, from, to, limit, offset) {
   const result = await pool.query(
-    `SELECT * FROM (
-       SELECT 'class' AS kind, cs.id, cl.title, ce.name AS centre,
-              cs.session_date AS day, to_char(cs.session_date, 'YYYY-MM-DD') AS lesson_date,
-              to_char(cs.start_time, 'HH24:MI') AS start_time,
-              COALESCE(a.status, 'not_marked') AS status
-       FROM class_sessions cs
-       JOIN classes cl ON cl.id = cs.class_id
-       -- A class moved to another dojo for the day keeps its own centre_id.
-       JOIN centres ce ON ce.id = COALESCE(cs.centre_id, cl.centre_id)
-       LEFT JOIN attendance a ON a.session_id = cs.id AND a.student_id = $2
-       WHERE cs.instructor_id = $1 AND cs.status <> 'cancelled' AND cs.session_date < ${TODAY}
-         AND (a.id IS NOT NULL OR EXISTS (SELECT 1 FROM bookings b
-              WHERE b.session_id = cs.id AND b.student_id = $2 AND b.status = 'booked'))
-       UNION ALL
-       SELECT 'private', pl.id, 'Private lesson', ce.name,
-              pl.lesson_date, to_char(pl.lesson_date, 'YYYY-MM-DD'),
-              to_char(pl.start_time, 'HH24:MI'),
-              CASE pl.status WHEN 'completed' THEN 'present' ELSE 'absent' END
-       FROM private_lessons pl
-       JOIN centres ce ON ce.id = pl.centre_id
-       WHERE pl.instructor_id = $1 AND pl.student_id = $2 AND pl.status IN ('completed', 'no_show')
-     ) lessons
-     ORDER BY day DESC, start_time DESC
-     LIMIT $3`,
-    [instructorId, studentId, limit]
+    `SELECT * FROM (${STUDENT_LESSONS}) lessons
+     ORDER BY day DESC, starts DESC, id DESC
+     LIMIT $5 OFFSET $6`,
+    [instructorId, studentId, from, to, limit, offset]
   );
   return result.rows;
+}
+
+// How many of the student's lessons between two dates got each mark.
+export async function countStudentLessons(instructorId, studentId, from, to) {
+  const result = await pool.query(
+    `SELECT status, COUNT(*)::int AS count FROM (${STUDENT_LESSONS}) lessons GROUP BY status`,
+    [instructorId, studentId, from, to]
+  );
+  return Object.fromEntries(result.rows.map((r) => [r.status, r.count]));
 }
 
 // ---------------------------------------------------------------------
@@ -673,48 +720,55 @@ export async function listCandidates(gradingId, { approvedOnly = true } = {}) {
   return result.rows;
 }
 
-// Saves the examiner's assessment of one candidate as a draft, or signs and
-// submits it. Returns { ok: true } or { error } when it can't be saved:
+// Saves one candidate's assessment inside an open transaction: a draft, or
+// signed and submitted. Returns null when saved, or why it couldn't be:
 //   not_candidate - not an approved application in this grading
 //   submitted     - already submitted, so it's locked
-export async function saveAssessment(gradingId, applicationId, examinerId, { result, feedback, signature, submit }) {
+async function saveOneAssessment(client, gradingId, applicationId, examinerId, { result, feedback, signature, submit }) {
+  const application = await client.query(
+    `SELECT ga.id,
+            (EXTRACT(YEAR FROM age(gs.grading_date, sp.belt_awarded_on)) * 12
+             + EXTRACT(MONTH FROM age(gs.grading_date, sp.belt_awarded_on)))::int AS months_at_belt
+     FROM grading_applications ga
+     JOIN grading_sessions gs ON gs.id = ga.grading_session_id
+     LEFT JOIN student_profiles sp ON sp.user_id = ga.student_id
+     WHERE ga.id = $1 AND ga.grading_session_id = $2
+       AND ga.instructor_approved_at IS NOT NULL AND ${LIVE_APPLICATION}
+     FOR UPDATE OF ga`,
+    [applicationId, gradingId]
+  );
+  if (application.rowCount === 0) return "not_candidate";
+
+  // ON CONFLICT ... WHERE: a submitted assessment is never overwritten.
+  const saved = await client.query(
+    `INSERT INTO grading_assessments
+       (application_id, instructor_id, result, months_at_rank, feedback, signature_data, signed_at, status)
+     VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN NOW() END, CASE WHEN $7 THEN 'submitted' ELSE 'draft' END)
+     ON CONFLICT (application_id) DO UPDATE
+       SET instructor_id = EXCLUDED.instructor_id, result = EXCLUDED.result,
+           months_at_rank = EXCLUDED.months_at_rank, feedback = EXCLUDED.feedback,
+           signature_data = EXCLUDED.signature_data, signed_at = EXCLUDED.signed_at,
+           status = EXCLUDED.status, updated_at = NOW()
+       WHERE grading_assessments.status = 'draft'
+     RETURNING id`,
+    [applicationId, examinerId, result, application.rows[0].months_at_belt, feedback, signature, submit]
+  );
+  return saved.rowCount === 0 ? "submitted" : null;
+}
+
+// Saves the examiner's assessments of several candidates together (one, from
+// the 1-on-1 form, or many, from the grading sheet). All are saved or none are.
+// Returns { ok: true }, or { error, applicationId } for the first that failed.
+export async function saveAssessments(gradingId, examinerId, items) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const application = await client.query(
-      `SELECT ga.id,
-              (EXTRACT(YEAR FROM age(gs.grading_date, sp.belt_awarded_on)) * 12
-               + EXTRACT(MONTH FROM age(gs.grading_date, sp.belt_awarded_on)))::int AS months_at_belt
-       FROM grading_applications ga
-       JOIN grading_sessions gs ON gs.id = ga.grading_session_id
-       LEFT JOIN student_profiles sp ON sp.user_id = ga.student_id
-       WHERE ga.id = $1 AND ga.grading_session_id = $2
-         AND ga.instructor_approved_at IS NOT NULL AND ${LIVE_APPLICATION}
-       FOR UPDATE OF ga`,
-      [applicationId, gradingId]
-    );
-    if (application.rowCount === 0) {
-      await client.query("ROLLBACK");
-      return { error: "not_candidate" };
-    }
-
-    // ON CONFLICT ... WHERE: a submitted assessment is never overwritten.
-    const saved = await client.query(
-      `INSERT INTO grading_assessments
-         (application_id, instructor_id, result, months_at_rank, feedback, signature_data, signed_at, status)
-       VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN NOW() END, CASE WHEN $7 THEN 'submitted' ELSE 'draft' END)
-       ON CONFLICT (application_id) DO UPDATE
-         SET instructor_id = EXCLUDED.instructor_id, result = EXCLUDED.result,
-             months_at_rank = EXCLUDED.months_at_rank, feedback = EXCLUDED.feedback,
-             signature_data = EXCLUDED.signature_data, signed_at = EXCLUDED.signed_at,
-             status = EXCLUDED.status, updated_at = NOW()
-         WHERE grading_assessments.status = 'draft'
-       RETURNING id`,
-      [applicationId, examinerId, result, application.rows[0].months_at_belt, feedback, signature, submit]
-    );
-    if (saved.rowCount === 0) {
-      await client.query("ROLLBACK");
-      return { error: "submitted" };
+    for (const item of items) {
+      const error = await saveOneAssessment(client, gradingId, item.applicationId, examinerId, item);
+      if (error) {
+        await client.query("ROLLBACK");
+        return { error, applicationId: item.applicationId };
+      }
     }
     await client.query("COMMIT");
     return { ok: true };
@@ -725,6 +779,10 @@ export async function saveAssessment(gradingId, applicationId, examinerId, { res
     client.release();
   }
 }
+
+// One candidate's assessment (the 1-on-1 form).
+export const saveAssessment = (gradingId, applicationId, examinerId, data) =>
+  saveAssessments(gradingId, examinerId, [{ ...data, applicationId }]);
 
 // ---------------------------------------------------------------------
 // More analytics for the Analytics page (FSDP-71)
@@ -792,7 +850,8 @@ export async function getAnalyticsExtras(instructorId) {
     pool.query(
       `WITH ${RECENT_ROSTER}
        SELECT COUNT(*) FILTER (WHERE status IN ('present', 'late'))::int AS attended,
-              COUNT(*) FILTER (WHERE status IN ('present', 'late') AND method = 'qr')::int AS by_qr
+              -- Students who checked themselves in: scanned the QR or typed the code (FSDP-113)
+              COUNT(*) FILTER (WHERE status IN ('present', 'late') AND method IN ('qr', 'code'))::int AS by_qr
        FROM roster`,
       [instructorId]
     ),

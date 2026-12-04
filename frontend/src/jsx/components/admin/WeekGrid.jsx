@@ -232,6 +232,9 @@ export default function WeekGrid({ days, today, showCentre, onOpenDay }) {
             >
               <span className="wk-head-name">{d.heading.weekday}</span>
               <span className="wk-head-num">{d.date.slice(8).replace(/^0/, "")}</span>
+              {d.closures?.length > 0 && (
+                <span className="wk-head-closed">{d.closed ? "Closed" : `${d.closures.length === 1 ? shortDojo(d.closures[0].centreName) : `${d.closures.length} dojos`} closed`}</span>
+              )}
             </button>
           ))}
 
@@ -247,11 +250,17 @@ export default function WeekGrid({ days, today, showCentre, onOpenDay }) {
             return (
               <div
                 key={d.date}
-                className={isToday ? "wk-col wk-col-today" : "wk-col"}
+                className={`wk-col${isToday ? " wk-col-today" : ""}${d.closed ? " wk-col-closed" : ""}`}
                 style={{ height, backgroundSize: `100% ${HOUR_PX}px`, gridColumn: col + 2, gridRow: 2 }}
                 aria-label={`${d.heading.weekday} ${d.heading.day}`}
                 role="group"
               >
+                {d.closed && (
+                  <span className="wk-closed-label">
+                    Closed
+                    <span>{d.closures.map((c) => c.reason).join(", ")}</span>
+                  </span>
+                )}
                 {blocks.map((b) => {
                   const type = typeOf(b.item);
                   const cancelled = b.item.status === "cancelled";

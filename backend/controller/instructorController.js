@@ -5,6 +5,9 @@ import { isValidDate } from "../utils/schedule.js";
 import { notify } from "../model/notificationModel.js";
 import { sendOfferDeclinedNotice } from "../model/lessonOfferModel.js";
 import { longDate, clock } from "../utils/notices.js";
+import { listClosures } from "../model/closureModel.js";
+import { findSession as findGradingSession, listPanelCandidates } from "../model/adminGradingModel.js";
+import { toCandidate, candidateCounts } from "../utils/gradingPanel.js";
 
 const ATTENDANCE_STATUSES = ["present", "absent"];
 
@@ -67,6 +70,8 @@ async function findOwnSession(req, res) {
 }
 
 // Today's date in Singapore as YYYY-MM-DD ("en-CA" writes dates that way).
+const publicClosure = (c) => ({ id: c.id, date: c.date, reason: c.reason, centreName: c.centreName, allDojos: c.allDojos });
+
 const singaporeToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" });
 
 // A 1-on-1 lesson the instructor has accepted. status is scheduled, completed
@@ -125,11 +130,13 @@ export async function listClasses(req, res, next) {
     }
 
     const day = date || singaporeToday();
-    const [rows, privateRows] = await Promise.all([
+    const [rows, privateRows, closures] = await Promise.all([
       Instructor.listClassesOn(req.user.id, date),
       Instructor.listPrivateLessonsBetween(req.user.id, day, day),
+      listClosures({ from: day, to: day }),
     ]);
     res.json({
+      closures: closures.map(publicClosure),
       classes: rows.map((row) => ({ ...publicSession(row), booked: row.booked, marked: row.marked })),
       privateLessons: privateRows.map(publicPrivateLesson),
     });
@@ -151,14 +158,23 @@ export async function getCalendar(req, res, next) {
     const from = `${month}-01`;
     const to = `${month}-${String(lastDay).padStart(2, "0")}`;
 
-    const [classes, gradings, privateRows] = await Promise.all([
+    const [classes, gradings, privateRows, closures] = await Promise.all([
       Instructor.listClassesBetween(req.user.id, from, to),
       Instructor.listGradingsBetween(req.user.id, from, to),
       Instructor.listPrivateLessonsBetween(req.user.id, from, to),
+      listClosures({ from, to }),
     ]);
 
     res.json({
-      classes: classes.map((row) => ({ ...publicSession(row), booked: row.booked, marked: row.marked })),
+      closures: closures.map(publicClosure),
+      // FSDP-13: once a class has started, what each student was marked as.
+      classes: classes.map((row) => ({
+        ...publicSession(row),
+        booked: row.booked,
+        marked: row.marked,
+        hasStarted: row.has_started,
+        attendance: markSummary(row),
+      })),
       privateLessons: privateRows.map(publicPrivateLesson),
       gradings: gradings.map((row) => ({
         id: row.id,
@@ -365,6 +381,8 @@ export async function getGradingReadiness(req, res, next) {
   }
 }
 
+const onPanel = (grading, userId) => (grading.panel_ids || [grading.examiner_id]).includes(userId);
+
 function publicGrading(row) {
   return {
     id: row.id,
@@ -376,6 +394,8 @@ function publicGrading(row) {
     isUpcoming: row.is_upcoming,
     // FSDP-18: true when the admin picked this instructor as the examiner.
     isExaminer: Boolean(row.is_examiner),
+    isChief: row.is_chief === undefined ? undefined : Boolean(row.is_chief),
+    isPrivate: Boolean(row.is_private),
   };
 }
 
@@ -430,7 +450,7 @@ export async function getGradingApplicants(req, res, next) {
     // FSDP-18: the examiner sees every applicant in the grading, with their
     // stats, so they know who they're grading. They can still only approve
     // their own students; everyone else is approved by their own instructor.
-    if (grading.examiner_id === req.user.id) {
+    if (onPanel(grading, req.user.id)) {
       const [rows, myRows] = await Promise.all([
         Instructor.listCandidates(grading.id, { approvedOnly: false }),
         Instructor.listGradingProgress(req.user.id),
@@ -447,7 +467,11 @@ export async function getGradingApplicants(req, res, next) {
           ? { by: row.approved_by, byYou: row.approved_by_id === req.user.id, on: row.approved_on }
           : null,
       }));
-      return res.json({ grading: { ...publicGrading(grading), isExaminer: true }, isExaminer: true, applicants });
+      return res.json({
+        grading: { ...publicGrading(grading), isExaminer: true, isChief: grading.examiner_id === req.user.id },
+        isExaminer: true,
+        applicants,
+      });
     }
 
     const applicants = (await loadApplicants(req.user.id, grading.id)).map((a) => ({ ...a, isMine: true }));
@@ -690,10 +714,9 @@ export async function getStudentProgress(req, res, next) {
     const studentId = parseId(req.params.id);
     if (!studentId) return res.status(404).json({ message: "Student not found." });
 
-    const [progressRows, changeRows, lessons] = await Promise.all([
+    const [progressRows, changeRows] = await Promise.all([
       Instructor.listGradingProgress(req.user.id),
       Instructor.listStudentAttendanceChange(req.user.id),
-      Instructor.listRecentLessonsWithMe(req.user.id, studentId),
     ]);
     const row = progressRows.find((r) => r.id === studentId);
     if (!row) return res.status(404).json({ message: "Student not found." });
@@ -711,14 +734,63 @@ export async function getStudentProgress(req, res, next) {
         lastAttended: change?.last_attended ?? null,
         droppedOff: change ? droppedOff(change) : false,
       },
-      recentLessons: lessons.map((lesson) => ({
-        kind: lesson.kind,
-        id: lesson.id,
-        title: lesson.title,
-        centre: lesson.centre,
-        date: lesson.lesson_date,
-        startTime: lesson.start_time,
-        status: lesson.status,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Attendance history (FSDP-13) ----------
+
+const MARKS = ["present", "late", "absent", "excused", "not_marked"];
+const HISTORY_PAGE_SIZE = 20;
+
+// Counts per mark, plus the attendance rate out of the lessons that were marked.
+function markSummary(counts) {
+  const [present, late, absent, excused, notMarked] = MARKS.map((mark) => counts[mark] ?? 0);
+  const marked = present + late + absent + excused;
+  return { present, late, absent, excused, notMarked, rate: ratePercent(present + late, marked) };
+}
+
+// GET /api/instructor/students/:id/attendance?from=YYYY-MM-DD&to=YYYY-MM-DD&offset=0
+// One student's lessons with this instructor between two dates, newest first, a
+// page at a time, plus a summary for the whole range. Leave out from for no
+// start date, or to for no end date. Only lessons this instructor taught show.
+export async function getStudentAttendance(req, res, next) {
+  try {
+    const studentId = parseId(req.params.id);
+    if (!studentId) return res.status(404).json({ message: "Student not found." });
+
+    const from = req.query.from || null;
+    const to = req.query.to || null;
+    if ((from && !isValidDate(from)) || (to && !isValidDate(to))) {
+      return res.status(400).json({ message: "Dates must be valid dates." });
+    }
+    if (from && to && from > to) {
+      return res.status(400).json({ message: "The start date must be on or before the end date." });
+    }
+    const offset = Number(req.query.offset || 0);
+    if (!Number.isInteger(offset) || offset < 0) return res.status(400).json({ message: "Offset must be 0 or more." });
+
+    // One extra row tells us whether there's another page.
+    const [rows, counts] = await Promise.all([
+      Instructor.listStudentLessons(req.user.id, studentId, from, to, HISTORY_PAGE_SIZE + 1, offset),
+      Instructor.countStudentLessons(req.user.id, studentId, from, to),
+    ]);
+
+    res.json({
+      from,
+      to,
+      summary: markSummary(counts),
+      hasMore: rows.length > HISTORY_PAGE_SIZE,
+      lessons: rows.slice(0, HISTORY_PAGE_SIZE).map((row) => ({
+        kind: row.kind,
+        id: row.id,
+        title: row.title,
+        centre: row.centre,
+        date: row.lesson_date,
+        startTime: row.start_time,
+        status: row.status,
       })),
     });
   } catch (err) {
@@ -763,8 +835,8 @@ async function findExaminedGrading(req, res) {
     res.status(404).json({ message: "Grading not found." });
     return null;
   }
-  if (grading.examiner_id !== req.user.id) {
-    res.status(403).json({ message: "Only the examiner the admin chose for this grading can assess it." });
+  if (!onPanel(grading, req.user.id)) {
+    res.status(403).json({ message: "Only the grading's panel, chosen by the admin, can see or assess it." });
     return null;
   }
   return grading;
@@ -779,7 +851,7 @@ export async function getAssessments(req, res, next) {
     if (!grading) return;
     const rows = await Instructor.listCandidates(grading.id);
     res.json({
-      grading: { ...publicGrading(grading), isExaminer: true },
+      grading: { ...publicGrading(grading), isExaminer: true, isChief: grading.examiner_id === req.user.id },
       canAssess: canAssess(grading),
       testMode: gradingTestMode() && !grading.has_started,
       candidates: rows.map(publicCandidate),
@@ -789,51 +861,136 @@ export async function getAssessments(req, res, next) {
   }
 }
 
-// PUT /api/instructor/gradings/:id/assessments/:applicationId
+const MAX_SHEET_ITEMS = 500;
+const SAVE_ERRORS = {
+  not_candidate: [404, (name) => `${name} isn't an approved candidate in this grading.`],
+  submitted: [409, (name) => `${name}'s assessment has already been submitted, so it can't be changed.`],
+};
+
+// Checks one candidate's assessment from the request. Returns a cleaned-up copy,
+// or { problem } in words for the examiner. A draft can be half-done.
+// Submitting needs Pass or Fail, a signature, and feedback when it's a Fail
+// (feedback on a Pass is optional, so a big grading goes quickly).
+function cleanAssessment(raw, submit) {
+  const result = raw.result ?? null;
+  const feedback = typeof raw.feedback === "string" && raw.feedback.trim() ? raw.feedback.trim() : null;
+  const signature = typeof raw.signature === "string" && raw.signature ? raw.signature : null;
+
+  if (result !== null && result !== "pass" && result !== "fail") return { problem: "Result must be Pass or Fail." };
+  if (feedback && feedback.length > MAX_FEEDBACK_LENGTH) {
+    return { problem: `Please keep feedback under ${MAX_FEEDBACK_LENGTH} characters.` };
+  }
+  if (signature && (!signature.startsWith(SIGNATURE_PREFIX) || signature.length > MAX_SIGNATURE_LENGTH)) {
+    return { problem: "The signature couldn't be read. Please clear it and sign again." };
+  }
+  if (submit) {
+    if (!result) return { problem: "Choose Pass or Fail before submitting." };
+    if (result === "fail" && (!feedback || feedback.length < 3)) return { problem: "Add feedback for a Fail before submitting." };
+    if (!signature) return { problem: "Sign the assessment before submitting." };
+  }
+  return { result, feedback, signature, submit };
+}
+
+// The grading, if this instructor is its examiner and assessing is open now.
+async function findAssessableGrading(req, res) {
+  const grading = await findExaminedGrading(req, res);
+  if (!grading) return null;
+  if (!canAssess(grading)) {
+    res.status(400).json({
+      message: grading.status === "cancelled" ? "This grading was cancelled." : "Assessments open on the grading day.",
+    });
+    return null;
+  }
+  return grading;
+}
+
+// Saves the items, or sends the error. Returns the updated candidate rows.
+async function saveAndList(res, grading, examinerId, items) {
+  const saved = await Instructor.saveAssessments(grading.id, examinerId, items);
+  const rows = await Instructor.listCandidates(grading.id);
+  if (saved.error) {
+    const name = rows.find((r) => r.application_id === saved.applicationId)?.full_name ?? "This candidate";
+    const [code, message] = SAVE_ERRORS[saved.error];
+    res.status(code).json({ message: message(name) });
+    return null;
+  }
+  return rows;
+}
+
+// PUT /api/instructor/gradings/:id/assessments/:applicationId  (the 1-on-1 form)
 // Body: { result: "pass" | "fail" | null, feedback, signature (PNG data URL) | null, submit: boolean }
-// A draft can be saved half-done. Submitting needs a result, feedback and a
-// signature, and locks the assessment.
 export async function saveAssessment(req, res, next) {
+  try {
+    const grading = await findAssessableGrading(req, res);
+    if (!grading) return;
+
+    const applicationId = parseId(req.params.applicationId);
+    if (!applicationId) return res.status(404).json({ message: "Candidate not found." });
+    const body = req.body || {};
+    const item = cleanAssessment(body, body.submit === true);
+    if (item.problem) return res.status(400).json({ message: item.problem });
+
+    const rows = await saveAndList(res, grading, req.user.id, [{ ...item, applicationId }]);
+    if (!rows) return;
+    res.json({ candidate: publicCandidate(rows.find((r) => r.application_id === applicationId)) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// PUT /api/instructor/gradings/:id/assessments  (the grading sheet, for big gradings)
+// Body: { items: [{ applicationId, result, feedback, signature? }], signature, submit }
+// Saves many candidates at once: drafts as the examiner clicks through the
+// sheet, then one signature to submit everyone graded. All save or none do.
+// An item's own signature (a draft signed on the 1-on-1 form) wins over the shared one.
+export async function saveAssessmentSheet(req, res, next) {
+  try {
+    const grading = await findAssessableGrading(req, res);
+    if (!grading) return;
+
+    const body = req.body || {};
+    const submit = body.submit === true;
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+      return res.status(400).json({ message: "Grade at least one candidate first." });
+    }
+    if (body.items.length > MAX_SHEET_ITEMS) {
+      return res.status(400).json({ message: `Save at most ${MAX_SHEET_ITEMS} candidates at a time.` });
+    }
+
+    const rows = await Instructor.listCandidates(grading.id);
+    const nameOf = (id) => rows.find((r) => r.application_id === id)?.full_name ?? "A candidate";
+    const items = [];
+    const seen = new Set();
+    for (const raw of body.items) {
+      const applicationId = parseId(raw?.applicationId);
+      if (!applicationId || seen.has(applicationId)) return res.status(400).json({ message: "Each candidate can only be listed once." });
+      seen.add(applicationId);
+      const item = cleanAssessment({ ...raw, signature: raw.signature || body.signature }, submit);
+      if (item.problem) return res.status(400).json({ message: `${nameOf(applicationId)}: ${item.problem}` });
+      items.push({ ...item, applicationId });
+    }
+
+    const updated = await saveAndList(res, grading, req.user.id, items);
+    if (!updated) return;
+    res.json({ candidates: updated.map(publicCandidate) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getGradingPanel(req, res, next) {
   try {
     const grading = await findExaminedGrading(req, res);
     if (!grading) return;
-    if (!canAssess(grading)) {
-      return res.status(400).json({
-        message: grading.status === "cancelled" ? "This grading was cancelled." : "Assessments open on the grading day.",
-      });
-    }
-
-    const applicationId = parseId(req.params.applicationId);
-    const body = req.body || {};
-    const submit = body.submit === true;
-    const result = body.result ?? null;
-    const feedback = typeof body.feedback === "string" && body.feedback.trim() ? body.feedback.trim() : null;
-    const signature = typeof body.signature === "string" && body.signature ? body.signature : null;
-
-    if (!applicationId) return res.status(404).json({ message: "Candidate not found." });
-    if (result !== null && result !== "pass" && result !== "fail") {
-      return res.status(400).json({ message: "Result must be Pass or Fail." });
-    }
-    if (feedback && feedback.length > MAX_FEEDBACK_LENGTH) {
-      return res.status(400).json({ message: `Please keep feedback under ${MAX_FEEDBACK_LENGTH} characters.` });
-    }
-    if (signature && (!signature.startsWith(SIGNATURE_PREFIX) || signature.length > MAX_SIGNATURE_LENGTH)) {
-      return res.status(400).json({ message: "The signature couldn't be read. Please clear it and sign again." });
-    }
-    if (submit) {
-      if (!result) return res.status(400).json({ message: "Choose Pass or Fail before submitting." });
-      if (!feedback || feedback.length < 3) return res.status(400).json({ message: "Add some feedback before submitting." });
-      if (!signature) return res.status(400).json({ message: "Sign the assessment before submitting." });
-    }
-
-    const saved = await Instructor.saveAssessment(grading.id, applicationId, req.user.id, { result, feedback, signature, submit });
-    if (saved.error === "not_candidate") return res.status(404).json({ message: "Candidate not found." });
-    if (saved.error === "submitted") {
-      return res.status(409).json({ message: "This assessment has already been submitted, so it can't be changed." });
-    }
-
-    const row = (await Instructor.listCandidates(grading.id)).find((r) => r.application_id === applicationId);
-    res.json({ candidate: publicCandidate(row) });
+    const session = await findGradingSession(grading.id);
+    const candidates = (await listPanelCandidates(grading.id)).map((row) => toCandidate(row, session));
+    res.json({
+      session,
+      isChief: grading.examiner_id === req.user.id,
+      canAssess: canAssess(grading),
+      candidates,
+      counts: candidateCounts(candidates),
+    });
   } catch (err) {
     next(err);
   }

@@ -184,7 +184,8 @@ export async function getOpenGrading(studentId, homeCentreId) {
      JOIN centres ce ON ce.id = gs.centre_id
      LEFT JOIN grading_applications ga ON ga.grading_session_id = gs.id AND ga.student_id = $1
      WHERE gs.status = 'scheduled' AND gs.registration_closes_on >= ${TODAY}
-     ORDER BY (gs.centre_id = $2) DESC NULLS LAST, gs.grading_date
+       AND (gs.private_student_id IS NULL OR gs.private_student_id = $1)
+     ORDER BY (gs.private_student_id IS NOT NULL) DESC, (gs.centre_id = $2) DESC NULLS LAST, gs.grading_date
      LIMIT 1`,
     [studentId, homeCentreId]
   );

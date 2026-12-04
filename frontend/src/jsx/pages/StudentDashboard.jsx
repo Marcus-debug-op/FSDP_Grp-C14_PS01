@@ -3,9 +3,11 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useMembershipAccess } from "../context/MembershipAccessContext.jsx";
 import { getDashboard, getNotices } from "../../js/services/studentService.js";
+import { getEligibility } from "../../js/services/gradingService.js";
 import ScrollReveal from "../components/ScrollReveal.jsx";
 import CancelBooking from "../components/student/CancelBooking.jsx";
 import EmailVerifyBanner from "../components/EmailVerifyBanner.jsx";
+import GradingCountdown, { hasLiveApplication } from "../components/student/GradingCountdown.jsx";
 import "../../css/dashboard.css";
 
 // Student portal home. Leads with the rank progress section, then alternating
@@ -47,7 +49,12 @@ const STATUS = {
 // Same two-column layout as the homepage's "About the school".
 // Rank progress section: belt track, stats, and the grading slicer. The top
 // section of the dashboard, compacted to fit a single screen.
-function RankSection({ rank, userName }) {
+function RankSection({ rank, userName, grading, memberActive }) {
+  // FSDP-108: use the Grading page's eligibility when it has loaded, so the headline and countdown agree.
+  const eligible = grading ? grading.eligible : rank.eligible;
+  const status = hasLiveApplication(grading)
+    ? "You've applied for your next grading."
+    : eligible ? "You've met the requirements — you can apply to grade." : "Keep training to meet the grading requirements.";
   return (
     <section className="section rank-section" id="grading" aria-labelledby="rank-title">
       {/* Subtle motion background; a light scrim keeps the text readable. */}
@@ -73,7 +80,7 @@ function RankSection({ rank, userName }) {
           </h2>
           <p className="lead">
             {rank.next
-              ? `You currently hold ${rank.current}. ${rank.eligible ? "You've met the requirements — you can apply to grade." : "Keep training to meet the grading requirements."}`
+              ? `You currently hold ${rank.current}. ${status}`
               : "You've reached the top of the ranks tracked here."}
           </p>
 
@@ -90,7 +97,9 @@ function RankSection({ rank, userName }) {
             <span>{rank.next || "Top rank"}</span>
           </div>
 
-          {rank.next && (
+          {/* FSDP-108: countdown + checklist replaces the stats; the stats stay as a fallback if it fails to load. */}
+          {rank.next && grading && <GradingCountdown grading={grading} memberActive={memberActive} />}
+          {rank.next && !grading && (
             <ul className="stats">
               <li>
                 <strong>{rank.classesAtRank}/{rank.classesRequired}</strong>
@@ -101,7 +110,7 @@ function RankSection({ rank, userName }) {
                 <span>Months at rank</span>
               </li>
               <li>
-                <strong>{rank.eligible ? "Ready" : "Training"}</strong>
+                <strong>{eligible ? "Ready" : "Training"}</strong>
                 <span>Grading status</span>
               </li>
             </ul>
@@ -338,15 +347,19 @@ function PaymentsSection({ payments }) {
 // ---------- Page ----------
 export default function StudentDashboard() {
   const { user } = useAuth();
+  const { isActiveMember, application } = useMembershipAccess();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [cancelNote, setCancelNote] = useState("");
   const [notices, setNotices] = useState({ notices: [], unread: 0 });
+  const [grading, setGrading] = useState(null);
 
   const load = () => {
     getDashboard().then(setData).catch((err) => setError(err.message));
     // Notices are extra: if they fail to load, the rest of the dashboard still shows.
     getNotices().then(setNotices).catch(() => {});
+    // also extra; without it the rank section falls back to its stats.
+    getEligibility().then(setGrading).catch(() => setGrading(null));
   };
   useEffect(() => {
     load();
@@ -368,7 +381,6 @@ export default function StudentDashboard() {
   const ready = data && data.profileReady;
   // A sign-up that isn't finished yet (unpaid, or still being reviewed) gets a clear
   // next step instead of the "ask the front desk to record your belt" message.
-  const { isActiveMember, application } = useMembershipAccess();
   const pendingApplication = !isActiveMember && application && application.status !== "active_member"
     ? application : null;
 
@@ -426,7 +438,7 @@ export default function StudentDashboard() {
       {ready && (
         <>
           {/* Rank progress -- moved up to lead the dashboard */}
-          <RankSection rank={data.rank} userName={user.fullName} />
+          <RankSection rank={data.rank} userName={user.fullName} grading={grading} memberActive={isActiveMember} />
           <GlanceSection
             nextClass={data.nextClass}
             attendance={data.attendance}

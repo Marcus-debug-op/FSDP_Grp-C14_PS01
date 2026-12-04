@@ -1,0 +1,49 @@
+/* grading results page. Builds on .prog-* (belt.css) and .grad-status-* / .grad-belt (grading.css). */
+
+.gres-card.is-pass { border-color: #bfe2cc; background: linear-gradient(180deg, #f6fcf8, #fff); }
+.gres-card.is-pending { border-style: dashed; }
+
+.grad-status-icon.is-pass { color: var(--prog-ok); }
+.grad-status-icon.is-fail { color: var(--prog-accent); }
+.grad-status-icon.is-deferred { color: #b8860b; }
+
+.gres-promo {
+  margin: 0; padding: 0.75rem 0.95rem; border-radius: 10px;
+  background: var(--prog-ok-soft); color: var(--prog-ok); font-size: 0.92rem;
+}
+.gres-promo a { color: inherit; font-weight: 700; }
+
+/* Examiner feedback: a quiet quote block. pre-line keeps the examiner's own line breaks. */
+.gres-feedback {
+  margin: 0; padding-top: 0.9rem; border-top: 1px solid var(--prog-line);
+  display: flex; flex-direction: column; gap: 0.5rem;
+}
+.gres-feedback blockquote {
+  margin: 0; padding: 0.15rem 0 0.15rem 1rem; border-left: 3px solid var(--prog-line);
+  font-size: 1rem; line-height: 1.65; color: var(--prog-text); white-space: pre-line;
+}
+.gres-card.is-pass .gres-feedback blockquote { border-left-color: var(--prog-ok); }
+.gres-card.is-fail .gres-feedback blockquote { border-left-color: var(--prog-accent); }
+
+.gres-examiner { margin: 0; font-size: 0.86rem; color: var(--prog-muted); }
+
+/* Older results fold their feedback away. */
+.gres-more summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 0.4rem; }
+.gres-more summary::-webkit-details-marker { display: none; }
+.gres-more summary::after { content: "+"; font-size: 0.95rem; }
+.gres-more[open] summary::after { content: "–"; }
+
+.gres-note { margin: 0; font-size: 0.9rem; color: var(--prog-muted); line-height: 1.55; }
+
+.gres-foot {
+  margin: 0; padding-top: 0.75rem; border-top: 1px solid var(--prog-line);
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem 1rem;
+  font-size: 0.84rem; color: var(--prog-muted);
+}
+.gres-foot a { color: var(--prog-accent); font-weight: 600; text-decoration: none; }
+
+.gres-earlier { display: flex; flex-direction: column; gap: 0.9rem; margin-top: 0.5rem; }
+.prog h2.gres-earlier-title { font-family: var(--font-body); }  /* label style, not the serif heading font */
+
+/* Link from the Grading page's tracker to this page. */
+.grad-track-foot a { color: var(--prog-accent); font-weight: 600; text-decoration: none; }

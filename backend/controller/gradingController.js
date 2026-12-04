@@ -182,10 +182,10 @@ export async function getEligibility(req, res, next) {
 }
 
 // ---------------------------------------------------------------------
-// FSDP-66: track grading application status
+// track grading application status
 // ---------------------------------------------------------------------
 
-// The four steps every tracked application moves through, in order. The page
+// The steps every tracked application moves through, in order. The page
 // draws them as a timeline, so step 1 is always the first and the furthest
 // reached is highlighted. `key` is stable for styling/tests; `label` is what
 // the student reads, worded exactly as the story asks.
@@ -194,16 +194,19 @@ const STATUS_STEPS = [
   { key: "accepted", label: "Accepted" },
   { key: "assessed", label: "Assessed" },
   { key: "processing", label: "Submitted for processing" },
+  { key: "released", label: "Results released" }, // FSDP-106
 ];
 
 // Which step a row has reached, from the two tables findApplicationStatuses
 // reads. Checked furthest-first so the latest stage wins:
+//   5 the result has been released (FSDP-106)                   -> "Results released"
 //   4 the assessment has been submitted (or a result exists, which can only
 //     follow submission) -> "Submitted for processing", results stay hidden
 //   3 an assessment row exists but isn't submitted yet          -> "Assessed"
 //   2 an instructor has approved the application                -> "Accepted"
 //   1 nothing beyond applying and paying                        -> "Submitted"
 function stepIndexFor(row) {
+  if (row.released_on) return 4;                    // FSDP-106: result released to the student
   if (
     row.assessment_status === "submitted" ||
     row.application_status === "passed" ||
@@ -232,6 +235,7 @@ function toApplicationStatus(row) {
     appliedOn: row.applied_on,
     acceptedOn: row.accepted_on || null,
     assessedOn: row.assessed_on || null,
+    releasedOn: row.released_on || null,           // FSDP-106
     // 1-based: the step the application has reached, of STATUS_STEPS.length.
     step: i + 1,
     statusKey: step.key,
@@ -242,7 +246,7 @@ function toApplicationStatus(row) {
 // GET /api/grading/applications/me
 //
 // The student's own grading applications for the status tracker, newest first.
-// `steps` is the fixed four-step journey so the page can draw the whole
+// `steps` is the fixed journey so the page can draw the whole
 // timeline, including stages not yet reached, without hard-coding the labels.
 export async function getMyApplications(req, res, next) {
   try {

@@ -26,10 +26,25 @@ export async function findSessionForCheckIn(sessionId) {
   return result.rows[0];
 }
 
-// Marks the student present (method 'qr') if they booked this class and are an
-// active member. Never overwrites a mark the instructor already made.
+// Classes open for check-in right now (30 minutes before start until the end),
+// used to match a typed 6-digit code (FSDP-113). In test mode, every class
+// today counts as open, like the QR test mode.
+export async function findOpenSessions(testMode = false) {
+  const result = await pool.query(
+    `SELECT cs.id
+     FROM class_sessions cs
+     WHERE cs.status <> 'cancelled'
+       AND ${testMode ? `cs.session_date = ${TODAY_SG}` : CHECKIN_OPEN}`
+  );
+  return result.rows.map((r) => Number(r.id));
+}
+
+// Marks the student present if they booked this class and are an active
+// member. method is 'qr' (scanned) or 'code' (typed the 6-digit code, FSDP-113).
+// Never overwrites a mark the instructor already made.
 // Returns { ok: true } or { ok: false, reason: 'not_member' | 'not_booked' | 'already' }.
-export async function recordQrCheckIn(sessionId, studentId) {
+export async function recordQrCheckIn(sessionId, studentId, method = "qr") {
+  if (!["qr", "code"].includes(method)) throw new Error(`Unknown check-in method: ${method}`);
   const member = await pool.query(
     `SELECT EXISTS (SELECT 1 FROM memberships
        WHERE student_id = $1 AND status = 'active'
@@ -47,10 +62,10 @@ export async function recordQrCheckIn(sessionId, studentId) {
 
   const inserted = await pool.query(
     `INSERT INTO attendance (session_id, student_id, status, method, checked_in_at, recorded_by)
-     VALUES ($1, $2, 'present', 'qr', NOW(), NULL)
+     VALUES ($1, $2, 'present', $3, NOW(), NULL)
      ON CONFLICT (session_id, student_id) DO NOTHING
      RETURNING id`,
-    [sessionId, studentId]
+    [sessionId, studentId, method]
   );
   return inserted.rowCount ? { ok: true } : { ok: false, reason: "already" };
 }

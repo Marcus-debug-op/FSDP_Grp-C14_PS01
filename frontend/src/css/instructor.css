@@ -313,6 +313,22 @@ body:has(.instructor-portal) .navbar:not(.instructor-navbar) { display: none; }
 .lesson-status-present, .lesson-status-late { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
 .lesson-status-absent { border-color: var(--accent); background: var(--bad-soft); color: var(--accent-text); }
 
+/* ---------- Attendance history (FSDP-13) ---------- */
+.history-rate { font-size: 1.2rem; font-weight: 700; }
+.history-rate.is-good { color: var(--ok); }
+.history-rate.is-low { color: var(--accent-text); }
+.history-marks { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; padding: 0; margin: 0; }
+.history-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.2rem; margin-top: 1.2rem; }
+.history-summary p { margin: 0; }
+.history-period { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+.history-period .btn[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: #fff; }
+.history-more { margin-top: 1rem; }
+.history-dates { margin-top: 1rem; }
+/* While a new range loads, the old results stay put but fade, so the page doesn't jump. */
+.history-results { transition: opacity 0.15s; overflow-anchor: none; }
+.history-results.is-loading { opacity: 0.5; pointer-events: none; }
+.history-dates input { min-width: 0; }
+
 /* ---------- Can't make it (FSDP-69) ---------- */
 .cover-box { max-width: 46rem; margin-top: 1.2rem; }
 .cover-start { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.2rem; }
@@ -358,6 +374,15 @@ button.calendar-day:hover { background: var(--surface); }
 .calendar-list { position: relative; margin-top: 2rem; scroll-margin-top: 6rem; }
 .calendar-list-title { font-size: 1.6rem; }
 .calendar-upcoming { margin: 0; font-size: 0.9rem; color: var(--muted); }
+/* FSDP-13: a day with students nobody marked shows its date on a red circle. */
+.calendar-date.has-unmarked {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.7rem; height: 1.7rem; padding: 0; border-radius: 50%;
+  background: var(--accent); color: #fff;
+}
+/* Today keeps the red circle, with a dark ring so it still stands out as today. */
+.calendar-day.is-today .calendar-date.has-unmarked { padding: 0; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
+.calendar-needs-marking { margin: 0 0 0.8rem; font-size: 0.9rem; font-weight: 600; color: var(--accent-text); }
 
 /* ---------- Grading readiness ---------- */
 /* Green and red so a met or unmet rule reads at a glance. The words and the
@@ -473,3 +498,41 @@ button.calendar-day:hover { background: var(--surface); }
   .roster-options { width: 100%; }
   .roster-option { flex: 1; }
 }
+
+.calendar-chip.calendar-chip-closed { border-left-color: var(--accent); background: #fbe3df; color: var(--accent-text); font-weight: 700; }
+
+/* ---------- Grading sheet: every candidate in one table (mass grading) ---------- */
+.grading-modes { margin-top: 1.5rem; }
+.sheet-stats { margin-top: 1.2rem; }
+.sheet-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.8rem 1.2rem; margin-top: 1.5rem; }
+.sheet-tools input { min-width: 0; }
+.sheet-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; font-size: 0.9rem; color: var(--muted); }
+.sheet-bulk .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+/* The table scrolls sideways on small screens instead of squashing the columns. */
+.sheet-scroll { margin-top: 1rem; overflow-x: auto; border: 1px solid var(--line); background: var(--bg); }
+.sheet-table { width: 100%; min-width: 52rem; border-collapse: collapse; font-size: 0.95rem; }
+.sheet-table th, .sheet-table td { padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.sheet-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.sheet-table tbody th { font-weight: 600; }
+.sheet-table tbody tr:hover { background: var(--surface); }
+.sheet-table tr.is-pass { box-shadow: inset 4px 0 0 var(--ok); }
+.sheet-table tr.is-fail { box-shadow: inset 4px 0 0 var(--accent); }
+.sheet-tick { width: 2.5rem; text-align: center; }
+.sheet-tick input { width: 1.1rem; height: 1.1rem; cursor: pointer; }
+.sheet-name { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--text); text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.sheet-name:hover { color: var(--accent-text); }
+.sheet-ready { padding: 0.15rem 0.6rem; border: 1px solid var(--muted); font-size: 0.75rem; font-weight: 600; white-space: nowrap; color: var(--muted); }
+.sheet-ready-ready { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+.sheet-ready-not_yet { border-color: var(--accent); background: var(--bad-soft); color: var(--accent-text); }
+.sheet-result { display: inline-flex; border: 1px solid var(--muted); }
+.sheet-result button { padding: 0.35rem 0.8rem; border: 0; background: var(--bg); color: var(--text); font: inherit; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; }
+.sheet-result button + button { border-left: 1px solid var(--muted); }
+.sheet-result button:disabled { cursor: not-allowed; color: var(--muted); }
+.sheet-result .sheet-result-pass.is-selected { background: var(--ok); color: #fff; }
+.sheet-result .sheet-result-fail.is-selected { background: var(--accent); color: #fff; }
+.sheet-feedback { width: 100%; min-width: 12rem; padding: 0.4rem 0.6rem; font: inherit; font-size: 0.9rem; border: 1px solid #8a847c; background: #fff; color: var(--text); }
+.sheet-feedback.is-missing { border-color: var(--accent); background: var(--bad-soft); }
+.sheet-feedback:disabled { background: var(--surface); color: var(--muted); }
+.sheet-status { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
+.sheet-empty { text-align: center; color: var(--muted); }
+.sheet-submit { max-width: 46rem; }

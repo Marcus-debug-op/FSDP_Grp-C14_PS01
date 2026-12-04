@@ -23,7 +23,13 @@ const GROUPS = [
       { to: "/admin/applications", label: "Membership Applications", icon: "applications" },
     ],
   },
-  { label: "Setup", links: [{ to: "/admin/dojos", label: "Dojos", icon: "dojos" }] },
+  {
+    label: "Setup",
+    links: [
+      { to: "/admin/dojos", label: "Dojos", icon: "dojos" },
+      { to: "/admin/closures", label: "Closures and holidays", icon: "closures" },
+    ],
+  },
 ];
 
 export default function AdminShell({ children }) {

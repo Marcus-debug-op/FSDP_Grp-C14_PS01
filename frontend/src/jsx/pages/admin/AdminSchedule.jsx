@@ -47,6 +47,20 @@ function sessionSummary(items) {
   return parts.join(" · ");
 }
 
+function ClosedBanner({ closures }) {
+  if (!closures || closures.length === 0) return null;
+  return (
+    <div className="tt-closed-banner" role="note">
+      {closures.map((c) => (
+        <p key={c.id}>
+          <strong>{c.allDojos ? "All dojos closed" : `${c.centreName} closed`}</strong> · {c.reason}
+        </p>
+      ))}
+      <Link to="/admin/closures" className="adm-link">Manage closures</Link>
+    </div>
+  );
+}
+
 const PRIVATE_STATUS = { completed: "Completed", no_show: "No-show", cancelled: "Cancelled" };
 
 function DayTable({ items, showCentre, heading }) {
@@ -147,9 +161,11 @@ export default function AdminSchedule() {
     return Array.from({ length: 7 }, (_, index) => {
       const date = addDays(schedule.weekStart, index);
       const items = shownItems.filter((item) => item.date === date);
-      return { date, items, summary: sessionSummary(items), heading: formatDayHeading(date) };
+      const closures = (schedule.closures || []).filter((c) => c.date === date);
+      const closed = closures.some((c) => c.allDojos || centreId);
+      return { date, items, closures, closed, summary: sessionSummary(items), heading: formatDayHeading(date) };
     });
-  }, [schedule, shownItems]);
+  }, [schedule, shownItems, centreId]);
 
   const todayIndex = days.findIndex((d) => d.date === today);
   const selectedIndex = dayIndex ?? (todayIndex >= 0 ? todayIndex : 0);
@@ -270,7 +286,9 @@ export default function AdminSchedule() {
                 >
                   <span className="tt-day-name">{d.heading.weekday}</span>
                   <span className="tt-day-date">{d.heading.day}</span>
-                  <span className="tt-day-count">{d.summary || (type === "private" ? "None" : "No classes")}</span>
+                  <span className={d.closures.length ? "tt-day-count tt-day-closed" : "tt-day-count"}>
+                    {d.closed ? "Closed" : d.summary || (type === "private" ? "None" : "No classes")}
+                  </span>
                 </button>
               ))}
             </div>
@@ -280,6 +298,7 @@ export default function AdminSchedule() {
                   {selectedDay.heading.weekday} {selectedDay.heading.day}
                   {selectedDay.date === today ? " · Today" : ""}
                 </h3>
+                <ClosedBanner closures={selectedDay.closures} />
                 <DayTable items={selectedDay.items} showCentre={showCentre} heading={`${selectedDay.heading.weekday} ${selectedDay.heading.day}`} />
               </>
             )}
