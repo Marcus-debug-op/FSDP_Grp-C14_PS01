@@ -47,7 +47,7 @@ const studentMenuLinks = [
 
 export default function Navbar() {
   const { user, logout } = useAuth();
-  const { isActiveMember } = useMembershipAccess();
+  const { isActiveMember, application } = useMembershipAccess();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   // Mobile dropdown menu, and the student's account menu (Settings, Sign out)
@@ -146,7 +146,7 @@ export default function Navbar() {
 
               {isActiveMember && <Link to="/check-in" className="btn btn-primary btn-small nav-checkin nav-checkin-desktop">Check In</Link>}
 
-              {!isActiveMember && <NavLink to="/profile" onClick={close} className="nav-link">Application Status</NavLink>}
+              {!isActiveMember && <NavLink to="/profile" onClick={close} className="nav-link">{application?.status === "membership_expired" ? "Renew Membership" : "Application Status"}</NavLink>}
               {/* Desktop: name opens a small menu */}
               <div className="account" ref={accountRef}>
                 <button
@@ -191,4 +191,4 @@ export default function Navbar() {
       </div>
     </header>
   );
-}
+}

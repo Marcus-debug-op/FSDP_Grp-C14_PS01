@@ -28,8 +28,11 @@ const fmtTime = (hm) => {
   const [h, m] = hm.split(":").map(Number);
   return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 };
+// "S$48.00", the way the rest of the site writes prices (en-SG on its own gives "$48.00").
 const fmtMoney = (cents, currency = "sgd") =>
-  (cents / 100).toLocaleString("en-SG", { style: "currency", currency: currency.toUpperCase() });
+  currency.toLowerCase() === "sgd"
+    ? `S$${(cents / 100).toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    : (cents / 100).toLocaleString("en-SG", { style: "currency", currency: currency.toUpperCase() });
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const PURPOSE = {
@@ -158,7 +161,8 @@ function GlanceSection({ nextClass, attendance, membership, credits, noticeHours
           value: "Expired",
           sub: `Ended ${fmtDate(membership.endDate)}. Renew to book lessons again.`,
           tag: "Renew now",
-          link: { to: "/payments", label: "Renew membership" },
+          // Payments needs an active membership, so an expired member renews from Profile.
+          link: { to: "/profile", label: "Renew membership" },
         }
       : {
           value: membership.state === "expiring" ? "Expiring soon" : "Active",
@@ -381,7 +385,9 @@ export default function StudentDashboard() {
   const ready = data && data.profileReady;
   // A sign-up that isn't finished yet (unpaid, or still being reviewed) gets a clear
   // next step instead of the "ask the front desk to record your belt" message.
-  const pendingApplication = !isActiveMember && application && application.status !== "active_member"
+  // An expired member isn't an application in progress: they get the renew banner instead.
+  const pendingApplication = !isActiveMember && application
+    && application.status !== "active_member" && application.status !== "membership_expired"
     ? application : null;
 
   return (
@@ -421,6 +427,18 @@ export default function StudentDashboard() {
                 <p><Link to="/profile">Check your application status</Link></p>
               </div>
             )}
+          </div>
+        </section>
+      )}
+
+      {/* FSDP-86: once the membership has ended, until it is renewed */}
+      {ready && data.membership?.state === "expired" && (
+        <section className="section">
+          <div className="container narrow">
+            <div className="notice notice-fit" role="status">
+              <p><strong>Your membership has expired, renew now.</strong> It ended on {fmtDate(data.membership.endDate)}, so you can't book lessons until you renew.</p>
+              <p><Link to="/profile" className="btn btn-primary">Renew membership</Link></p>
+            </div>
           </div>
         </section>
       )}

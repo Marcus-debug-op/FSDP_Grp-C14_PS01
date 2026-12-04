@@ -16,6 +16,7 @@ import gradingRoutes from "./routes/gradingRoutes.js";
 import gradingResultRoutes from "./routes/gradingResultRoutes.js"; // FSDP-106
 import sessionRoutes from "./routes/sessionRoutes.js";
 import { startHolidaySync } from "./utils/holidaySync.js";
+import { startMembershipReminders } from "./utils/membershipReminders.js"; // FSDP-86
 
 
 dotenv.config();
@@ -73,4 +74,5 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`API running on http://localhost:${PORT}`);
   if (process.env.HOLIDAY_SYNC !== "off") startHolidaySync();
+  if (process.env.MEMBERSHIP_REMINDERS !== "off") startMembershipReminders(); // FSDP-86
 });

@@ -26,7 +26,7 @@ async function request(path, options = {}) {
   return data;
 }
 
-// { plans: [...], packages: [...] }
+// { plans: [...], packages: [...], renewal }
 export const getOptions = () => request("/api/payments/options");
 
 // Sends the student to Stripe Checkout. kind = "membership" | "credits"
@@ -38,6 +38,10 @@ export async function startCheckout(kind, itemId) {
   window.location.assign(url);
 }
 
-// { status, purpose, amountCents, failureReason }
+// FSDP-85: where the student stands with renewal, for the profile page.
+// { state, currentEndDate, paidUntil, opensOn, canRenew, plan, startDate, endDate }
+export const getRenewal = () => request("/api/payments/renewal");
+
+// { status, purpose, amountCents, failureReason, membership }
 export const getCheckoutStatus = (sessionId) =>
   request(`/api/payments/session/${encodeURIComponent(sessionId)}`);

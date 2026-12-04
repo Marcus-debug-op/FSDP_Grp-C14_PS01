@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import ScrollReveal from "../components/ScrollReveal.jsx";
 import { getOptions, startCheckout } from "../../js/services/paymentService.js";
+import { formatShortDate } from "../../js/utils/formatters.js";
 import "../../css/content.css";
 import "../../css/payments.css";
 
@@ -10,8 +11,9 @@ import "../../css/payments.css";
 // The membership fee doesn't include lessons: students need an active
 // membership AND lesson credits to book (1 credit = 1 lesson).
 
+// "S$48.00", the way the rest of the site writes prices (en-SG on its own gives "$48.00").
 const fmtMoney = (cents) =>
-  (cents / 100).toLocaleString("en-SG", { style: "currency", currency: "SGD" });
+  `S$${(cents / 100).toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function OptionCard({ title, price, lines, buttonLabel, busy, onBuy }) {
   return (
@@ -72,6 +74,12 @@ export default function Payments() {
           <>
             <section className="pay-group" aria-labelledby="plans-title">
               <h2 className="day-heading" id="plans-title">Membership fee</h2>
+              {/* FSDP-85: renewal plans only show while renewal is open */}
+              {options.plans.length === 0 && options.renewal?.opensOn && (
+                <p className="notice pay-notice" role="status">
+                  Your membership is paid until {formatShortDate(options.renewal.paidUntil)}. You can renew from {formatShortDate(options.renewal.opensOn)}.
+                </p>
+              )}
               <div className="grid">
                 {options.plans.map((p) => (
                   <OptionCard
@@ -79,7 +87,9 @@ export default function Payments() {
                     title={p.name}
                     price={fmtMoney(p.price_cents)}
                     lines={[
-                      `${p.duration_months} ${p.duration_months === 1 ? "month" : "months"} of membership`,
+                      p.start_date
+                        ? `Covers ${formatShortDate(p.start_date)} to ${formatShortDate(p.end_date)}`
+                        : `${p.duration_months} ${p.duration_months === 1 ? "month" : "months"} of membership`,
                       "Lesson credits sold separately",
                     ]}
                     buttonLabel="Choose plan"

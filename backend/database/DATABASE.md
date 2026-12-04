@@ -56,6 +56,11 @@ Instructor-side attendance (roster) also writes to `attendance`. Use `method = '
      - inserts the `memberships` row with `payment_id`, or
      - inserts a `credit_transactions` row with `reason = 'topup'` and `payment_id`.
 - Agree the exact function names for step 4 before writing either side.
+- Membership dates (FSDP-85, migration 023): memberships run by calendar year,
+  1 January to 31 December. A renewal paid before the membership ends covers the
+  next full year; one paid after it has ended covers today to 31 December.
+  Renewal opens on 1 December. The dates are set in `paymentModel.markSucceeded`
+  and the rules live in `renewalModel.js`.
 
 **Credits**
 - There's no balance column. A student's balance is `SELECT SUM(change) FROM credit_transactions WHERE student_id = $1`.

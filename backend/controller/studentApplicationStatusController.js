@@ -2,6 +2,9 @@ import { findStudentApplicationStatus, findCurrentMembership } from '../model/st
 
 function displayState(a) {
   if (a.membership_currently_active) return 'active_member';
+  // The application was activated before, but that membership has ended and
+  // nothing is in force today: an expired member, not an application in progress.
+  if (a.membership_id) return 'membership_expired';
   if (a.approval_status === 'rejected') return 'rejected';
   if (a.photo_review_status === 'resubmission_requested') return 'photo_resubmission_required';
   if (a.photo_review_status === 'resubmitted') return 'awaiting_photo_review';
@@ -41,7 +44,9 @@ export async function getApplicationStatus(req, res, next) {
       submittedAt: application.submitted_at,
       reviewedAt: application.reviewed_at,
       membership: application.membership_id ? {
-        status: application.membership_status,
+        // 'ended' once its end date has passed, instead of the row's stored 'active'.
+        status: application.membership_currently_active ? 'active'
+          : application.membership_status === 'active' ? 'ended' : application.membership_status,
         startDate: application.membership_start_date,
         endDate: application.membership_end_date,
       } : null,

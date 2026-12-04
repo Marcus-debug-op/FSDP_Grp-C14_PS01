@@ -274,18 +274,30 @@ export async function markSucceeded({ paymentId, paymentIntentId, customerId, it
           }
         }
         } else {
-      // Existing membership purchase / renewal: preserve the original behaviour.
-      // A renewal starts the day after the current membership ends; otherwise today.
+      // FSDP-85: renewal. Memberships run by calendar year (same rule as
+      // registration in registrationActivationModel):
+      // - renewed before it ends -> starts the day after it ends, runs to 31 Dec
+      //   of that year (normally 1 Jan to 31 Dec of next year)
+      // - renewed after it ended -> today to 31 Dec this year
+      // A 5-year plan runs to 31 Dec four years later. Replaces the old
+      // "12 months from the start date" rule.
+      // The student's row is locked first, so two renewals paid at the same
+      // moment are added one after the other instead of overlapping.
+      await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [studentId]);
       await client.query(
-        `WITH start AS (
-           SELECT GREATEST(${TODAY}, COALESCE(MAX(end_date) + 1, ${TODAY})) AS d
+        `WITH latest AS (
+           SELECT MAX(end_date) AS end_date
            FROM memberships
-           WHERE student_id = $1 AND status = 'active' AND end_date >= ${TODAY}
+           WHERE student_id = $1 AND status = 'active'
+         ), start AS (
+           SELECT CASE WHEN latest.end_date >= ${TODAY} THEN latest.end_date + 1 ELSE ${TODAY} END AS d
+           FROM latest
          )
          INSERT INTO memberships (student_id, plan_id, start_date, end_date, status, payment_id)
-         SELECT $1, $2, start.d, (start.d + make_interval(months => $3) - INTERVAL '1 day')::date, 'active', $4
-         FROM start`,
-        [studentId, plan.id, plan.duration_months, paymentId]
+         SELECT $1, $2, start.d, make_date(EXTRACT(YEAR FROM start.d)::int + $3 - 1, 12, 31), 'active', $4
+         FROM start
+         ON CONFLICT (payment_id) WHERE payment_id IS NOT NULL DO NOTHING`,
+        [studentId, plan.id, Math.max(1, Math.round(plan.duration_months / 12)), paymentId]
       );
 
 

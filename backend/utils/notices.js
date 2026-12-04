@@ -105,6 +105,19 @@ export async function paymentReceived(paymentId, paymentIntentId, item) {
       console.error("Couldn't get Stripe receipt link", paymentId, err.message);
     }
 
+    // FSDP-85: a renewal says which dates the membership now covers.
+    // A registration has no membership yet (it waits for approval), so it gets none.
+    const membership = item.kind === "membership"
+      ? (await pool.query(
+          `SELECT to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date
+           FROM memberships WHERE payment_id = $1`,
+          [paymentId]
+        )).rows[0]
+      : null;
+    const covers = membership
+      ? `Your membership now runs from ${longDate(membership.start_date)} to ${longDate(membership.end_date)}.`
+      : null;
+
     const isGrading = item.kind === "grading";
     const what = item.kind === "membership"
       ? `${p.item_name || "Membership"} (membership fee)`
@@ -117,7 +130,7 @@ export async function paymentReceived(paymentId, paymentIntentId, item) {
       userId: p.student_id,
       type: "payment_received",
       title: `Payment received: ${amount}`,
-      body: `${what}, paid on ${longDate(p.paid_on)}.`,
+      body: `${what}, paid on ${longDate(p.paid_on)}.${covers ? ` ${covers}` : ""}`,
       dedupeKey: `payment:${paymentId}`,
       email: {
         subject: `Payment received: ${amount} for ${p.item_name || "your purchase"}`,
@@ -125,6 +138,7 @@ export async function paymentReceived(paymentId, paymentIntentId, item) {
           isGrading
             ? "Thank you, your payment went through and your grading application has been submitted."
             : "Thank you, your payment went through.",
+          ...(covers ? [covers] : []),
           `Item: ${what}`,
           `Amount: ${amount}`,
           `Date: ${longDate(p.paid_on)}`,
@@ -382,6 +396,33 @@ export function privateGradingScheduled(studentId, session, beltName) {
       subject: `Your private grading on ${longDate(session.gradingDate)}`,
       paragraphs,
       button: { label: "Go to my Grading page", path: "/grading" },
+    },
+  });
+}
+
+// FSDP-86: the membership ends soon and the student hasn't renewed.
+// r = one result of renewalModel.listDueReminders, plan = the Annual Renewal plan.
+// Sent on 1 December and again 7 days before the end. The dedupe key holds the
+// end date, so each reminder goes out only once per student per year, however
+// often the check runs.
+export function membershipReminder(r, plan) {
+  const ends = longDate(r.endDate);
+  const left = r.daysLeft === 0 ? "today" : `in ${plural(r.daysLeft, "day")}`;
+  const price = plan ? ` for ${money(plan.price_cents)}` : "";
+  return notify({
+    userId: r.studentId,
+    type: "membership_reminder",
+    title: `Your membership ends on ${ends}`,
+    body: `Your membership ends ${left}. Renew${price} to keep booking lessons from ${longDate(r.nextStart)} without a break.`,
+    dedupeKey: `membership-reminder:${r.kind}:${r.studentId}:${r.endDate}`,
+    email: {
+      subject: `Reminder: your membership ends on ${ends}`,
+      paragraphs: [
+        `Your Aikido Shinju-Kai membership ends on ${ends} (${left}).`,
+        `Renew now${price} so you can keep booking lessons without a break. Your renewal will cover ${longDate(r.nextStart)} to ${longDate(r.nextEnd)}.`,
+        "If you've already renewed, you can ignore this email.",
+      ],
+      button: { label: "Renew membership", path: "/profile" },
     },
   });
 }

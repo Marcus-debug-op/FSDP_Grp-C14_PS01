@@ -9,7 +9,8 @@ import { getStripe } from "../stripe.js";
 import * as Payment from "../model/paymentModel.js";
 import { activateApplicationAfterPayment } from "../model/registrationActivationModel.js";
 import { isEmailVerified } from "./emailVerificationController.js";
-import { paymentReceived } from "../utils/notices.js";
+import * as Renewal from "../model/renewalModel.js";
+import { paymentReceived, longDate } from "../utils/notices.js";
 
 // Registration only: record a Checkout that Stripe itself says is paid, in case
 // the webhook never arrived (e.g. the Stripe CLI listener was not running).
@@ -115,6 +116,11 @@ export async function settlePendingPayments(studentId) {
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
 
+// FSDP-85: the message when a student tries to renew before renewal opens.
+const renewalClosedMessage = (renewal) => renewal.paidUntil
+  ? `Your membership is already paid until ${longDate(renewal.paidUntil)}. You can renew from ${longDate(renewal.opensOn)}.`
+  : "Renewal isn't available for this account. Please contact the dojo.";
+
 // GET /api/payments/options
 export async function getOptions(req, res, next) {
   try {
@@ -124,12 +130,38 @@ export async function getOptions(req, res, next) {
 
     // A new student sees registration only; members see renewal plans.
     // Credit top-ups are offered only to active members.
+    let plans = options.plans.filter(p => hasHistory
+      ? p.name !== "Registration (New Member)"
+      : p.name === "Registration (New Member)");
+
+    // FSDP-85: renewal plans only show while renewal is open, each with the
+    // dates it would cover, so nobody pays twice for the same year.
+    let renewal = null;
+    if (hasHistory) {
+      const statuses = await Promise.all(plans.map((p) => Renewal.getRenewalStatus(req.user.id, p)));
+      plans = plans
+        .map((p, i) => ({ ...p, start_date: statuses[i].startDate, end_date: statuses[i].endDate, open: statuses[i].canRenew }))
+        .filter((p) => p.open)
+        .map(({ open, ...p }) => p);
+      const status = await Renewal.getRenewalStatus(req.user.id);
+      renewal = { state: status.state, paidUntil: status.paidUntil, opensOn: status.opensOn };
+    }
+
     res.json({
-      plans: options.plans.filter(p => hasHistory
-        ? p.name !== "Registration (New Member)"
-        : p.name === "Registration (New Member)"),
+      plans,
       packages: active ? options.packages : [],
+      renewal,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// GET /api/payments/renewal   (FSDP-85: the profile page's Renew button)
+export async function getRenewal(req, res, next) {
+  try {
+    res.set("Cache-Control", "private, no-store");
+    res.json(await Renewal.getRenewalStatus(req.user.id));
   } catch (err) {
     next(err);
   }
@@ -175,6 +207,14 @@ export async function createCheckout(req, res, next) {
 
     const isRegistration = kind === "membership" && item.name === "Registration (New Member)";
 
+    // FSDP-85: a renewal can only be paid while renewal is open (from 1 December,
+    // or any time after the membership has ended), and only once per year.
+    let renewal = null;
+    if (kind === "membership" && !isRegistration) {
+      renewal = await Renewal.getRenewalStatus(req.user.id, item);
+      if (!renewal.canRenew) return res.status(409).json({ message: renewalClosedMessage(renewal) });
+    }
+
     // FSDP-89: the student must confirm their email before paying the registration fee.
     if (isRegistration && !(await isEmailVerified(req.user.id))) {
       return res.status(403).json({ message: "Please confirm your email address before paying. Check your inbox for the confirmation link." });
@@ -210,9 +250,11 @@ export async function createCheckout(req, res, next) {
     }
 
     const purpose = kind === "membership" ? "membership" : "credit_topup";
-    const description = kind === "membership"
-      ? `${item.duration_months}-month membership fee · lesson credits sold separately`
-      : `${item.credits} lesson credits · 1 credit = 1 lesson`;
+    const description = renewal
+      ? `Membership from ${longDate(renewal.startDate)} to ${longDate(renewal.endDate)} · lesson credits sold separately`
+      : kind === "membership"
+        ? `${item.duration_months}-month membership fee · lesson credits sold separately`
+        : `${item.credits} lesson credits · 1 credit = 1 lesson`;
 
     const paymentId = await Payment.createPendingPayment({
 
@@ -302,12 +344,19 @@ export async function getSessionStatus(req, res, next) {
       }
     }
 
+    const isRegistration = await Payment.isRegistrationPayment(payment.id);
+    // FSDP-85: a paid renewal shows the dates it now covers.
+    const membership = payment.status === "succeeded" && payment.purpose === "membership" && !isRegistration
+      ? await Renewal.findMembershipForPayment(payment.id)
+      : null;
+
     res.json({
-      isRegistration: await Payment.isRegistrationPayment(payment.id),
+      isRegistration,
       status: payment.status,
       purpose: payment.purpose,
       amountCents: payment.amount_cents,
       failureReason: payment.failure_reason,
+      membership: membership && { startDate: membership.start_date, endDate: membership.end_date },
     });
   } catch (err) {
     next(err);

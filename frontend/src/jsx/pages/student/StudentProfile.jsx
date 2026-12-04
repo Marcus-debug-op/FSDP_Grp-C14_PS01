@@ -3,12 +3,15 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext.jsx";
 import EmailVerifyBanner from "../../components/EmailVerifyBanner.jsx";
 import { getProfile, getPhotoReviewStatus, getApplicationStatus, reapplyForMembership, resubmitApplicationPhoto } from "../../../js/services/studentService.js";
+import { getRenewal, startCheckout } from "../../../js/services/paymentService.js";
+import { formatShortDate } from "../../../js/utils/formatters.js";
 import "../../../css/student-profile.css";
 
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const TOKEN_KEY = "shinjukai_token";
 
 const LABELS = { male: "Male", female: "Female", other: "Other", prefer_not_to_say: "Prefer not to say" };
+const MEMBERSHIP_LABELS = { active: "Active", ended: "Ended", expired: "Ended", pending: "Pending", cancelled: "Cancelled" };
 const nice = (v) => v === null || v === undefined || v === "" ? "Not provided" : v;
 
 const APPLICATION_STATES = {
@@ -19,6 +22,7 @@ const APPLICATION_STATES = {
   awaiting_activation: { label: "Awaiting activation", description: "Your application is being finalised. If your photo is not yet accepted, an admin must review it first.", tone: "pending" },
   rejected: { label: "Application rejected", description: "Your application was not approved. See the reason below or contact an administrator.", tone: "action" },
   active_member: { label: "Active member", description: "Your membership is active.", tone: "active" },
+  membership_expired: { label: "Membership expired", description: "Your membership has ended. Renew it from the Membership card below to book lessons again.", tone: "action" },
 };
 
 function ApplicationStatusCard({ application, activeMembership, busy, error, onRefresh }) {
@@ -69,8 +73,8 @@ function ApplicationStatusCard({ application, activeMembership, busy, error, onR
           <Field label="Preferred dojo" value={application.preferredCentre} />
           <Field label="Payment" value={application.paymentStatus === "succeeded" ? "Paid" : application.paymentStatus === "unlinked" ? "Not linked / unverified" : application.paymentStatus} />
           <Field label="Application review" value={application.approvalStatus} />
-          {application.membership && <Field label="Membership" value={application.membership.status} />}
-          {application.membership?.endDate && <Field label="Membership ends" value={application.membership.endDate} />}
+          {application.membership && <Field label="Membership" value={MEMBERSHIP_LABELS[application.membership.status] || application.membership.status} />}
+          {application.membership?.endDate && <Field label={application.membership.status === "ended" ? "Membership ended" : "Membership ends"} value={formatShortDate(application.membership.endDate)} />}
         </dl>
         {application.status === "rejected" && <div className="stprofile-reconsideration-flow">
           <div className="stprofile-rejection-reason" role="note">
@@ -106,6 +110,65 @@ function ApplicationStatusCard({ application, activeMembership, busy, error, onR
   );
 }
 
+// "S$48.00", the way the rest of the site writes prices (en-SG on its own gives "$48.00").
+const fmtMoney = (cents) =>
+  `S$${(cents / 100).toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// FSDP-85: membership card once the student has had a membership. Shows how long
+// it runs, and a Renew button from 1 December or any time after it has ended.
+function MembershipCard({ renewal }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function renew() {
+    setBusy(true);
+    setError("");
+    try {
+      await startCheckout("membership", renewal.plan.id); // leaves the page on success
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+
+  const covers = renewal.plan
+    ? `Renew for ${fmtMoney(renewal.plan.priceCents)} to cover ${formatShortDate(renewal.startDate)} to ${formatShortDate(renewal.endDate)}.`
+    : "";
+  const view = {
+    active: {
+      badge: "Active", tone: "active",
+      headline: `Until ${formatShortDate(renewal.currentEndDate || renewal.paidUntil)}`,
+      note: renewal.canRenew ? covers : `Renewal opens on ${formatShortDate(renewal.opensOn)}.`,
+    },
+    renewed: {
+      badge: "Renewed", tone: "active",
+      headline: `Until ${formatShortDate(renewal.paidUntil)}`,
+      note: `Already renewed. Your current membership ends on ${formatShortDate(renewal.currentEndDate)} and the next one carries on straight after.`,
+    },
+    expired: {
+      badge: "Expired", tone: "",
+      headline: renewal.paidUntil ? `Ended ${formatShortDate(renewal.paidUntil)}` : "Ended",
+      note: covers || "Contact the dojo to renew.",
+    },
+  }[renewal.state];
+
+  return (
+    <section className="stprofile-card stprofile-membership" aria-label="Membership">
+      <div><h2>Membership</h2><p>{view.note}</p></div>
+      <div className="stprofile-member-right">
+        <strong>{view.headline}</strong>
+        <span className={view.tone ? `stprofile-status ${view.tone}` : "stprofile-status"}>{view.badge}</span>
+        {renewal.canRenew && (
+          <button type="button" className="stprofile-action" onClick={renew} disabled={busy}>
+            {busy ? "Opening checkout…" : "Renew membership"}
+          </button>
+        )}
+        {error && <p className="stprofile-reapply-feedback error" role="alert">{error}</p>}
+      </div>
+    </section>
+  );
+}
+
 function Field({ label, value }) {
   return <div className="stprofile-field"><dt>{label}</dt><dd>{nice(value)}</dd></div>;
 }
@@ -125,6 +188,9 @@ export default function StudentProfile() {
   const [activeMembership, setActiveMembership] = useState(null);
   const [applicationBusy, setApplicationBusy] = useState(true);
   const [applicationError, setApplicationError] = useState("");
+  // FSDP-85: null until loaded, or if it couldn't load (the old card shows instead).
+  const [renewal, setRenewal] = useState(null);
+  useEffect(() => { getRenewal().then(setRenewal).catch(() => setRenewal(null)); }, []);
   async function refreshApplicationStatus() {
     setApplicationBusy(true);
     setApplicationError("");
@@ -228,7 +294,8 @@ export default function StudentProfile() {
               <Field label="Training goal" value={profile.trainingGoal}/>
             </dl></section>
           </div>
-          <section className="stprofile-card stprofile-membership"><div><h2>Membership</h2><p>Plan selected during registration</p></div><div className="stprofile-member-right"><strong>{profile.membershipPlan === "annual" ? "1-year membership" : nice(profile.membershipPlan)}</strong><span className={profile.membershipStatus === "active" ? "stprofile-status active" : "stprofile-status"}>{profile.membershipStatus === "active" ? "Active" : profile.membershipStatus === "pending_payment" ? (application?.paymentStatus === "succeeded" ? "Paid · awaiting approval" : "Payment pending") : nice(profile.membershipStatus)}</span></div></section>
+          {renewal && renewal.state !== "none" ? <MembershipCard renewal={renewal} />
+          : <section className="stprofile-card stprofile-membership"><div><h2>Membership</h2><p>Plan selected during registration</p></div><div className="stprofile-member-right"><strong>{profile.membershipPlan === "annual" ? "1-year membership" : nice(profile.membershipPlan)}</strong><span className={profile.membershipStatus === "active" ? "stprofile-status active" : "stprofile-status"}>{profile.membershipStatus === "active" ? "Active" : profile.membershipStatus === "pending_payment" ? (application?.paymentStatus === "succeeded" ? "Paid · awaiting approval" : "Payment pending") : nice(profile.membershipStatus)}</span></div></section>}
           <p className="stprofile-footnote">Your registration status is updated from your application, verified payment and membership records. Membership activation also requires approval and an accepted profile photo. Passwords and uploaded documents are never displayed.</p>
         </>}
       </div>

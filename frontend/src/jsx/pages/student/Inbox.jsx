@@ -15,6 +15,7 @@ const NOTICE_KANJI = {
   private_lesson: "個",
   waitlist_booked: "待",
   grading_update: "段", // FSDP-106: grading result released
+  membership_reminder: "更", // FSDP-86: membership ends soon
 };
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

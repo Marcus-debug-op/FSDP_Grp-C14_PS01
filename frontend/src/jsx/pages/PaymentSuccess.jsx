@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { getCheckoutStatus } from "../../js/services/paymentService.js";
+import { formatShortDate } from "../../js/utils/formatters.js";
 import ScrollReveal from "../components/ScrollReveal.jsx";
 import "../../css/payments.css";
 
@@ -9,8 +10,9 @@ import "../../css/payments.css";
 const CHECK_EVERY_MS = 2000;
 const GIVE_UP_AFTER = 15; // about 30 seconds
 
+// "S$48.00", the way the rest of the site writes prices (en-SG on its own gives "$48.00").
 const fmtMoney = (cents) =>
-  (cents / 100).toLocaleString("en-SG", { style: "currency", currency: "SGD" });
+  `S$${(cents / 100).toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function PaymentSuccess() {
   const [params] = useSearchParams();
@@ -58,7 +60,10 @@ export default function PaymentSuccess() {
     body = `Thank you. Your ${fmtMoney(payment.amountCents)} registration fee is confirmed. Your membership becomes active once your profile photo is accepted and the Shihan approves your application. You can follow its progress on your profile.`;
   } else if (payment?.status === "succeeded") {
     title = "Payment confirmed.";
-    body = payment.purpose === "membership"
+    body = payment.purpose === "membership" && payment.membership
+      // FSDP-85: a renewal shows the dates it now covers.
+      ? `Your membership is renewed from ${formatShortDate(payment.membership.startDate)} to ${formatShortDate(payment.membership.endDate)}. You paid ${fmtMoney(payment.amountCents)}, and a confirmation email is on its way. To book lessons, buy lesson credits (1 credit = 1 lesson).`
+      : payment.purpose === "membership"
       ? `Your membership is active. You paid ${fmtMoney(payment.amountCents)}. To book lessons, buy lesson credits (1 credit = 1 lesson).`
       // a grading exam fee. Without this case the page told the
       // student their lesson credits had been added.
