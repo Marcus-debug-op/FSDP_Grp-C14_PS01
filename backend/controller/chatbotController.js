@@ -5,7 +5,7 @@
 import * as Chat from "../model/chatbotModel.js";
 import { getEligibility } from "./gradingController.js";
 import { getApplicationStatus } from "./studentApplicationStatusController.js";
-import { askGemini, geminiConfigured } from "../utils/gemini.js";
+import { askAI, aiConfigured, aiProvider } from "../utils/aiChat.js";
 
 const MAX_MESSAGE = 500;
 const MAX_HISTORY = 6; // earlier turns sent with each question, so follow-ups make sense
@@ -178,20 +178,20 @@ export async function ask(req, res, next) {
     const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
     if (!message) return res.status(400).json({ message: "Type a question first." });
     if (message.length > MAX_MESSAGE) return res.status(400).json({ message: `Please keep your question under ${MAX_MESSAGE} characters.` });
-    if (!geminiConfigured()) {
-      console.error("Help chatbot: GEMINI_API_KEY or GEMINI_MODEL is not set in backend/.env");
+    if (!aiConfigured()) {
+      console.error("Help chatbot: no AI key set. Add GROQ_API_KEY (or GEMINI_API_KEY and GEMINI_MODEL) to backend/.env");
       return res.status(503).json({ message: UNAVAILABLE });
     }
 
     const facts = await studentFacts(req.user.id);
     let reply;
     try {
-      reply = await askGemini({
+      reply = await askAI({
         systemInstruction: systemInstruction(facts),
         history: [...cleanHistory(req.body.history), { role: "user", text: message }],
       });
     } catch (err) {
-      console.error("Help chatbot:", err.message);
+      console.error(`Help chatbot (${aiProvider()}):`, err.message);
       return res.status(503).json({ message: UNAVAILABLE });
     }
     res.set("Cache-Control", "no-store");

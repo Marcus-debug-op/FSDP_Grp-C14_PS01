@@ -1,0 +1,41 @@
+// Sends a question to Groq (FSDP-127 help chatbot). Used instead of Gemini
+// when GROQ_API_KEY is set, because Google blocks Gemini requests from some
+// hosting servers (Render showed "User location is not supported").
+// Settings live in backend/.env (and on Render), never in the code:
+//   GROQ_API_KEY=key from https://console.groq.com/keys
+//   GROQ_MODEL=llama-3.3-70b-versatile   (optional; this is the default)
+// The key is only used here on the server; the browser never sees it.
+
+const DEFAULT_MODEL = "llama-3.3-70b-versatile";
+
+export function groqConfigured() {
+  return Boolean(process.env.GROQ_API_KEY);
+}
+
+// history: [{ role: "user" | "model", text }] ending with the new question.
+// Returns the reply text. Throws if Groq can't be reached or answers badly.
+export async function askGroq({ systemInstruction, history }) {
+  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+    body: JSON.stringify({
+      model: process.env.GROQ_MODEL || DEFAULT_MODEL,
+      messages: [
+        { role: "system", content: systemInstruction },
+        // Groq uses "assistant" where Gemini uses "model".
+        ...history.map((m) => ({ role: m.role === "model" ? "assistant" : "user", content: m.text })),
+      ],
+      temperature: 0.2,
+      max_tokens: 1024,
+    }),
+    signal: AbortSignal.timeout(25000),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    // Groq's status and message only (never the key).
+    throw new Error(`Groq API error ${response.status}: ${body.error?.message || "no details"}`);
+  }
+  const text = (body.choices?.[0]?.message?.content || "").trim();
+  if (!text) throw new Error(`Groq returned no text (finish_reason: ${body.choices?.[0]?.finish_reason || "unknown"})`);
+  return text;
+}
