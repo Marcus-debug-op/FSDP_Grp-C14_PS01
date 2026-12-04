@@ -12,12 +12,15 @@ import BeltOptions from "../../components/admin/BeltOptions.jsx";
 import PanelPicker from "../../components/admin/PanelPicker.jsx";
 import DateInput from "../../components/admin/DateInput.jsx";
 import PrivateGradingForm from "../../components/admin/PrivateGradingForm.jsx";
+import PrivateGradingRequests from "../../components/admin/PrivateGradingRequests.jsx"; // FSDP-104
+import { getPrivateGradingRequests } from "../../../js/services/gradingService.js"; // FSDP-104
 import "../../../css/auth.css";
 import "../../../css/admin.css";
 
 const VIEWS = [
   { key: "upcoming", label: "Upcoming" },
   { key: "past", label: "Past" },
+  { key: "requests", label: "Private Requests" }, // FSDP-104
 ];
 
 function beltRange(session) {
@@ -230,6 +233,11 @@ export default function AdminGrading() {
   const [showForm, setShowForm] = useState(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  // FSDP-104: students' private grading requests, and the one being scheduled from the form
+  const [requests, setRequests] = useState(null);
+  const [requestsError, setRequestsError] = useState("");
+  const [scheduling, setScheduling] = useState(null);
+  const loadRequests = () => getPrivateGradingRequests().then(setRequests).catch((err) => setRequestsError(err.message));
 
   function load() {
     return getGradingSessions().then(setData).catch((err) => setError(err.message));
@@ -237,6 +245,7 @@ export default function AdminGrading() {
 
   useEffect(() => {
     load();
+    loadRequests(); // FSDP-104
     Promise.all([getCentres(), getBelts()])
       .then(([centreList, beltList]) => {
         setCentres(centreList.filter((c) => c.isActive));
@@ -247,6 +256,8 @@ export default function AdminGrading() {
 
   function handleSaved(session) {
     setShowForm(null);
+    setScheduling(null); // FSDP-104
+    loadRequests();
     setView("upcoming");
     const told = [session.examiner, ...session.panel].filter(Boolean).length;
     const panelText = told > 0 ? ` The ${told === 1 ? "examiner has" : `${told} panel instructors have`} been emailed.` : "";
@@ -259,6 +270,8 @@ export default function AdminGrading() {
   }
 
   const sessions = data ? data[view] : [];
+  // FSDP-104: the Requests tab counts its own list
+  const countFor = (key) => (key === "requests" ? requests?.length : data?.[key]?.length) || 0;
 
   return (
     <section className="section">
@@ -285,6 +298,7 @@ export default function AdminGrading() {
                   className="btn btn-outline"
                   onClick={() => {
                     setNotice("");
+                    setScheduling(null); // FSDP-104
                     setShowForm("private");
                   }}
                 >
@@ -302,7 +316,13 @@ export default function AdminGrading() {
           <GradingForm centres={centres} belts={belts} onSaved={handleSaved} onCancel={() => setShowForm(null)} />
         )}
         {showForm === "private" && (
-          <PrivateGradingForm centres={centres} onSaved={handleSaved} onCancel={() => setShowForm(null)} />
+          <PrivateGradingForm
+            key={scheduling?.id ?? "new"}
+            centres={centres}
+            request={scheduling} /* FSDP-104: filled in from a student's request */
+            onSaved={handleSaved}
+            onCancel={() => { setShowForm(null); setScheduling(null); }}
+          />
         )}
 
         <div className="adm-toolbar">
@@ -310,14 +330,25 @@ export default function AdminGrading() {
             {VIEWS.map((v) => (
               <button key={v.key} type="button" aria-pressed={view === v.key} onClick={() => setView(v.key)}>
                 {v.label}
-                {data && data[v.key].length > 0 ? ` (${data[v.key].length})` : ""}
+                {countFor(v.key) > 0 ? ` (${countFor(v.key)})` : ""}
               </button>
             ))}
           </div>
         </div>
 
-        {!data && !error && <p>Loading...</p>}
-        {data && <SessionsTable sessions={sessions} view={view} />}
+        {view === "requests" ? (
+          <PrivateGradingRequests /* FSDP-104 */
+            requests={requests}
+            error={requestsError}
+            onChanged={loadRequests}
+            onSchedule={(r) => { setNotice(""); setScheduling(r); setShowForm("private"); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+          />
+        ) : (
+          <>
+            {!data && !error && <p>Loading...</p>}
+            {data && <SessionsTable sessions={sessions} view={view} />}
+          </>
+        )}
       </div>
     </section>
   );

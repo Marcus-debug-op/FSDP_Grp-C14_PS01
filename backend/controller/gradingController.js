@@ -33,8 +33,8 @@ function percentOf(done, required) {
 }
 
 // Everything known about one student's standing for their next grading.
-// Returns the exact object GET /eligibility sends.
-async function assess(userId) {
+// Returns the exact object GET /eligibility sends. Exported for FSDP-104 private grading requests.
+export async function assess(userId) {
   const [belt, nextBelt, training, nextGrading] = await Promise.all([
     findCurrentBelt(userId),
     Grading.findNextBelt(userId),
@@ -155,6 +155,7 @@ async function assess(userId) {
           centreName: nextGrading.centre_name,
           centreAddress: nextGrading.centre_address,
           ladder: nextGrading.ladder,
+          isPrivate: Boolean(nextGrading.is_private), // FSDP-104: set up for this student only
         }
       : null,
     application: application

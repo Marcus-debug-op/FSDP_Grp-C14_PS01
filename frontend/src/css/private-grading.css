@@ -1,0 +1,75 @@
+/* FSDP-104: private grading requests. Student card uses the .prog-* tokens (belt.css); admin list uses admin.css tokens. */
+
+/* ---------- Student: Grading page card ---------- */
+.pgr .prog-btn.pgr-btn { border: 0; cursor: pointer; font-family: inherit; margin-top: 0; }
+.pgr .prog-btn.pgr-btn:disabled { opacity: 0.6; cursor: progress; transform: none; }
+.pgr-link {
+  align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; font-size: 0.9rem; font-weight: 600;
+  color: var(--prog-accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.pgr-link:disabled { opacity: 0.6; cursor: default; }
+
+.pgr-chosen { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.pgr-chosen ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0; }
+.pgr-chosen li {
+  padding: 0.25rem 0.7rem; border: 1px solid var(--prog-line); border-radius: 999px;
+  background: var(--prog-soft); font-size: 0.86rem; font-weight: 600;
+}
+.pgr-note { margin: 0; padding: 0.6rem 0.85rem; border-left: 3px solid var(--prog-line); font-size: 0.9rem; white-space: pre-line; }
+.pgr-when { margin: 0; font-size: 1rem; line-height: 1.5; }
+.pgr-done { margin: 0; padding: 0.7rem 0.95rem; border-radius: 10px; background: var(--prog-ok-soft); color: var(--prog-ok); font-weight: 600; font-size: 0.92rem; }
+.pgr-callout { margin: 0; padding: 0.7rem 0.95rem; border-radius: 10px; background: var(--prog-soft); font-size: 0.9rem; line-height: 1.5; }
+
+.pgr-confirm { display: grid; gap: 0.6rem; padding: 0.8rem 0.95rem; border: 1px solid #e8c7c1; border-radius: 10px; background: var(--prog-accent-soft); }
+.pgr-confirm p { margin: 0; font-size: 0.92rem; }
+.pgr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem; }
+
+.pgr-form { display: grid; gap: 0.9rem; padding-top: 0.9rem; border-top: 1px solid var(--prog-line); }
+.prog .pgr-form h3 { margin: 0; font-family: var(--font-body); font-size: 1rem; font-weight: 700; }
+.pgr-form h3:focus { outline: none; }
+.pgr-field { display: grid; gap: 0.3rem; font-size: 0.88rem; font-weight: 600; min-width: 0; }
+.pgr-field select, .pgr-field input, .pgr-field textarea {
+  width: 100%; padding: 0.6rem 0.75rem; border: 1px solid #cfd0d6; border-radius: 10px;
+  background: #fff; font: inherit; font-weight: 400; font-size: 0.95rem; color: var(--prog-text);
+}
+.pgr-field textarea { resize: vertical; }
+.pgr-dates { margin: 0; padding: 0; border: 0; display: grid; gap: 0.45rem; min-width: 0; }
+.pgr-dates legend { padding: 0; font-size: 0.88rem; font-weight: 600; }
+.pgr-hint { margin: 0; font-size: 0.84rem; color: var(--prog-muted); }
+.pgr-date-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
+.pgr-date-row .pgr-field span { font-weight: 500; color: var(--prog-muted); font-size: 0.82rem; }
+
+@media (max-width: 640px) {
+  .pgr-date-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- Admin: Requests view on Grading Sessions ---------- */
+.pgr-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.pgr-item {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto; gap: 1rem 1.5rem; align-items: start;
+  padding: 1rem 1.2rem; border: 1px solid var(--line); border-radius: 12px; background: #fff;
+}
+.pgr-item p { margin: 0; }
+.pgr-item-dates { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem; }
+.pgr-item-dates span { padding: 0.1rem 0.55rem; border: 1px solid var(--line); border-radius: 999px; font-size: 0.82rem; font-weight: 600; background: #f7f5f2; }
+.pgr-item-note { margin-top: 0.5rem !important; font-size: 0.9rem; color: var(--muted); white-space: pre-line; }
+.pgr-item-actions { display: flex; flex-direction: column; align-items: stretch; gap: 0.5rem; }
+.pgr-decline { grid-column: 1 / -1; display: grid; gap: 0.6rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
+.pgr-decline label { display: grid; gap: 0.35rem; font-weight: 600; }
+.pgr-decline textarea { width: 100%; padding: 0.6rem 0.8rem; border: 1px solid #cfcac4; border-radius: 10px; font: inherit; font-weight: 400; }
+.pgr-decline .button-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem; }
+.pgr-asked { display: block; margin-top: 0.4rem; font-size: 0.82rem; color: var(--muted); }
+
+/* Preferred dates on the private grading form, when it's opened from a request. */
+.pgr-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: -0.4rem 0 0.4rem; font-size: 0.88rem; }
+.pgr-picks button {
+  padding: 0.2rem 0.7rem; border: 1px solid var(--line); border-radius: 999px; background: #fff;
+  font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+}
+.pgr-picks button[aria-pressed="true"] { border-color: var(--accent); background: #fbf1ef; color: var(--accent-text); }
+.pgr-request-note { margin: 0 0 0.8rem; padding: 0.6rem 0.9rem; border-left: 3px solid var(--line); background: #f7f5f2; font-size: 0.92rem; white-space: pre-line; }
+
+@media (max-width: 760px) {
+  .pgr-item { grid-template-columns: minmax(0, 1fr); }
+  .pgr-item-actions { flex-direction: row; flex-wrap: wrap; }
+}
