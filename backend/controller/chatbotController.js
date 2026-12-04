@@ -124,6 +124,7 @@ HOW TO ANSWER
   Example: "Can I grade yet?" -> say yes or no, exactly what is missing, and the next grading date if there is one.
 - Work things out when asked: e.g. how many classes they can still book with their credits, which day suits them, what changed in their latest notice, how many days until their membership ends.
 - Only after a full answer, you may add ONE short link as a next step (e.g. to book or pay). Never reply with only a link or only "go to the X page".
+- Write plain text: no Markdown headings, tables or **bold**. For several items, put each on its own line starting with "• ".
 - Use a short list when there are several items. Keep it to what was asked; no long introductions.
 - Use the student's first name occasionally. Use Singapore dates like "Sat 12 Dec".
 - Links: write them as [label](/path) using only these paths: ${ALLOWED_LINKS.join(", ")}.
@@ -134,8 +135,8 @@ FOLLOW-UP SUGGESTIONS
 - Each one is a question written as the student would type it (under 50 characters), that you can answer from the DATA or GUIDE.
 - Never suggest something you can't do (booking, cancelling, paying for them). Leave the line out if nothing useful fits.
 
-DATA (this student only)
-${JSON.stringify(facts, null, 2)}
+DATA (this student only, JSON)
+${JSON.stringify(facts)}
 
 GUIDE
 ${APP_GUIDE}`;

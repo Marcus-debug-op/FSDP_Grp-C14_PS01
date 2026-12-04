@@ -16,7 +16,7 @@ export function groqConfigured() {
 
 // history: [{ role: "user" | "model", text }] ending with the new question.
 // Returns the reply text. Throws if Groq can't be reached or answers badly.
-export async function askGroq({ systemInstruction, history }) {
+export async function askGroq({ systemInstruction, history }, retried = false) {
   const model = process.env.GROQ_MODEL || DEFAULT_MODEL;
   // gpt-oss models "think" before answering. Keep that short so replies are
   // quick and the thinking doesn't use up the token limit.
@@ -38,6 +38,14 @@ export async function askGroq({ systemInstruction, history }) {
     signal: AbortSignal.timeout(25000),
   });
   const body = await response.json().catch(() => ({}));
+  // Free plan per-minute limit: wait as long as Groq asks (if it's short) and try once more.
+  if (response.status === 429 && !retried) {
+    const wait = Number(response.headers.get("retry-after"));
+    if (wait > 0 && wait <= 10) {
+      await new Promise((r) => setTimeout(r, wait * 1000));
+      return askGroq({ systemInstruction, history }, true);
+    }
+  }
   if (!response.ok) {
     // Groq's status and message only (never the key).
     throw new Error(`Groq API error ${response.status}: ${body.error?.message || "no details"}`);
