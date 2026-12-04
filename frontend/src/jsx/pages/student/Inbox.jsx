@@ -13,6 +13,7 @@ const NOTICE_KANJI = {
   lesson_cancelled: "休",
   lesson_moved: "移",
   private_lesson: "個",
+  waitlist_booked: "待",
 };
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

@@ -53,12 +53,21 @@ export const bookLesson = (sessionId) =>
 // Cancels the student's booking for a session (FSDP-55).
 // Inside the notice period the server answers 409 with code "late_cancel"
 // unless acceptLostCredit is true.
-// { bookingId, refunded, lateCancel, creditsLeft, lesson: { id, title, centre, date, startTime } }
+// { bookingId, refunded, lateCancel, creditsLeft, spotTaken, lesson: { id, title, centre, date, startTime } }
+// spotTaken is true when the freed spot went straight to someone on the waitlist.
 export const cancelLesson = (sessionId, { acceptLostCredit = false } = {}) =>
   request(`/api/student/lessons/${encodeURIComponent(sessionId)}/cancel`, {
     method: "POST",
     body: JSON.stringify({ acceptLostCredit }),
   });
+
+// FSDP-105: waitlist for a full group lesson.
+// join: { position, waitlistCount }   leave: { waitlistCount }
+export const joinWaitlist = (sessionId) =>
+  request(`/api/student/lessons/${encodeURIComponent(sessionId)}/waitlist/join`, { method: "POST" });
+
+export const leaveWaitlist = (sessionId) =>
+  request(`/api/student/lessons/${encodeURIComponent(sessionId)}/waitlist/leave`, { method: "POST" });
 
 // FSDP-41: the student's lessons for the week containing `week` ("YYYY-MM-DD").
 // { weekStart, thisWeek, today, items: [...] }

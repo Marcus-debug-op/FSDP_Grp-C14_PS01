@@ -5,13 +5,14 @@ import ScrollReveal from "../../components/ScrollReveal.jsx";
 import Dropdown from "../../components/Dropdown.jsx";
 import CancelBooking from "../../components/student/CancelBooking.jsx";
 import PrivateLessons from "../../components/student/PrivateLessons.jsx";
-import { getLessons, bookLesson } from "../../../js/services/lessonService.js";
+import { getLessons, bookLesson, joinWaitlist, leaveWaitlist } from "../../../js/services/lessonService.js";
 import { formatTime, formatDayHeading, formatShortDate } from "../../../js/utils/formatters.js";
 import "../../../css/content.css";
 import "../../../css/book-lessons.css";
 
 // FSDP-50 Browse available lessons + FSDP-53 Book a group lesson
-// + FSDP-55 Cancel a booking + FSDP-54 Request a 1-on-1 session.
+// + FSDP-55 Cancel a booking + FSDP-54 Request a 1-on-1 session
+// + FSDP-105 Waitlist for full classes.
 // Lessons for the next two weeks at every dojo. Booking uses credits and
 // needs an active membership; the server checks every rule again.
 
@@ -37,6 +38,13 @@ const TYPES = [
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+// 1 -> "1st", 2 -> "2nd", 11 -> "11th", 23 -> "23rd"
+function ordinal(n) {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
+}
+
 function levelText(lesson) {
   if (lesson.openToAll) return "All levels";
   if (lesson.minBelt && lesson.maxBelt) return `${lesson.minBelt} to ${lesson.maxBelt}`;
@@ -50,7 +58,10 @@ function dateHeading(ymd) {
 }
 
 // One lesson card. "Book" opens a small confirm step inside the card.
-function LessonCard({ lesson, credits, noticeHours, confirming, busy, onAsk, onCancel, onConfirm, onBookingCancelled }) {
+function LessonCard({
+  lesson, credits, noticeHours, confirming, busy,
+  onAsk, onCancel, onConfirm, onBookingCancelled, onJoinWaitlist, onLeaveWaitlist,
+}) {
   const full = lesson.spotsLeft === 0;
   const notEnough = credits < lesson.creditCost;
   const cost = plural(lesson.creditCost, "credit");
@@ -63,8 +74,32 @@ function LessonCard({ lesson, credits, noticeHours, confirming, busy, onAsk, onC
         <CancelBooking lesson={lesson} noticeHours={noticeHours} onCancelled={onBookingCancelled} />
       </div>
     );
+  } else if (lesson.waitlistPosition) {
+    // FSDP-105: on the waitlist. A spot is given automatically, first in line first.
+    action = (
+      <div className="bk-waitlist is-waiting">
+        <p className="bk-waitlist-place">On the waitlist: {ordinal(lesson.waitlistPosition)} in line</p>
+        <p className="bk-waitlist-hint">
+          {notEnough
+            ? `You'll be skipped unless you have ${cost} when a spot opens.`
+            : `If a spot opens, you're booked automatically and ${cost} ${lesson.creditCost === 1 ? "is" : "are"} taken. We'll email you.`}
+        </p>
+        <button type="button" className="btn btn-outline btn-small" onClick={onLeaveWaitlist} disabled={busy}>
+          {busy ? "Leaving..." : "Leave waitlist"}
+        </button>
+      </div>
+    );
   } else if (full) {
-    action = <button type="button" className="btn btn-outline btn-small" disabled>Full</button>;
+    action = (
+      <div className="bk-waitlist">
+        <p className="bk-waitlist-hint">
+          {lesson.waitlistCount > 0 ? `${lesson.waitlistCount} already waiting.` : "Nobody is waiting yet."}
+        </p>
+        <button type="button" className="btn btn-outline btn-small" onClick={onJoinWaitlist} disabled={busy}>
+          {busy ? "Joining..." : "Join waitlist"}
+        </button>
+      </div>
+    );
   } else if (confirming) {
     action = (
       <div className="bk-confirm" role="group" aria-label={`Confirm booking for ${lesson.title}`}>
@@ -115,7 +150,9 @@ function LessonCard({ lesson, credits, noticeHours, confirming, busy, onAsk, onC
         <div><dt>Level</dt><dd>{levelText(lesson)}</dd></div>
         <div>
           <dt>Spots</dt>
-          <dd className={lesson.spotsLeft <= 3 ? "bk-low" : ""}>{full ? "Full" : `${lesson.spotsLeft} left`}</dd>
+          <dd className={lesson.spotsLeft <= 3 ? "bk-low" : ""}>
+            {full ? `Full${lesson.waitlistCount > 0 ? `, ${lesson.waitlistCount} waiting` : ""}` : `${lesson.spotsLeft} left`}
+          </dd>
         </div>
       </dl>
       {action}
@@ -232,9 +269,13 @@ export default function BookLessons() {
       ...current,
       credits: result.creditsLeft,
       lessons: current.lessons.map((l) =>
-        l.id === lesson.id ? { ...l, bookedByMe: false, spotsLeft: l.spotsLeft + 1 } : l
+        l.id === lesson.id
+          ? { ...l, bookedByMe: false, spotsLeft: result.spotTaken ? l.spotsLeft : l.spotsLeft + 1 }
+          : l
       ),
     }));
+    // The spot went to someone on the waitlist, so get the new line length.
+    if (result.spotTaken) setReloadCount((n) => n + 1);
     const when = `${lesson.title} on ${formatShortDate(lesson.date)} at ${formatTime(lesson.startTime)}`;
     setMessage({
       type: "success",
@@ -243,6 +284,54 @@ export default function BookLessons() {
         : `Cancelled ${when}. Your credit wasn't returned because it was less than ${data.cancelNoticeHours} hours before the lesson.`,
       link: null,
     });
+  }
+
+  // FSDP-105: joining and leaving a full lesson's waitlist.
+  function updateLesson(id, changes) {
+    setData((current) => ({
+      ...current,
+      lessons: current.lessons.map((l) => (l.id === id ? { ...l, ...changes } : l)),
+    }));
+  }
+
+  async function joinLine(lesson) {
+    setBusyId(lesson.id);
+    setMessage(null);
+    try {
+      const result = await joinWaitlist(lesson.id);
+      updateLesson(lesson.id, { waitlistPosition: result.position, waitlistCount: result.waitlistCount });
+      setMessage({
+        type: "success",
+        text: `You're ${ordinal(result.position)} in line for ${lesson.title} on ${formatShortDate(lesson.date)}. If a spot opens, you'll be booked automatically and get an email.`,
+        link: null,
+      });
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text: err.message,
+        link: err.status === 403 ? { to: "/payments", label: "Go to Payments" } : null,
+      });
+      // A spot may have opened, or the lesson changed, so refresh.
+      if (err.status === 409 || err.status === 404) setReloadCount((n) => n + 1);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function leaveLine(lesson) {
+    setBusyId(lesson.id);
+    setMessage(null);
+    try {
+      const result = await leaveWaitlist(lesson.id);
+      updateLesson(lesson.id, { waitlistPosition: null, waitlistCount: result.waitlistCount });
+      setMessage({ type: "success", text: `You've left the waitlist for ${lesson.title} on ${formatShortDate(lesson.date)}.`, link: null });
+    } catch (err) {
+      setMessage({ type: "error", text: err.message, link: null });
+      // They may have just been booked from the line, so refresh.
+      setReloadCount((n) => n + 1);
+    } finally {
+      setBusyId(null);
+    }
   }
 
   // Group lessons and the student's own 1-on-1s, in time order.
@@ -417,6 +506,8 @@ export default function BookLessons() {
                       onCancel={() => setConfirmId(null)}
                       onConfirm={() => confirmBooking(lesson)}
                       onBookingCancelled={(result) => bookingCancelled(lesson, result)}
+                      onJoinWaitlist={() => joinLine(lesson)}
+                      onLeaveWaitlist={() => leaveLine(lesson)}
                     />
                   ))}
                 </div>

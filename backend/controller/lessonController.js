@@ -1,4 +1,5 @@
-// CONTROLLER: browse, book and cancel group lessons (FSDP-50, FSDP-53, FSDP-55).
+// CONTROLLER: browse, book and cancel group lessons (FSDP-50, FSDP-53, FSDP-55),
+// and the waitlist for full ones (FSDP-105).
 import * as Lesson from "../model/lessonModel.js";
 import * as Student from "../model/studentModel.js";
 import { listUpcomingForStudent as listMyPrivateLessons } from "../model/studentPrivateLessonModel.js";
@@ -73,6 +74,9 @@ export async function listLessons(req, res, next) {
         openToAll: l.open_to_all,
         suitsBelt: l.suits_belt,
         bookedByMe: l.booked_by_me,
+        waitlistCount: l.waitlist_count,
+        // The student's place in line (1 = next), or null if they're not waiting.
+        waitlistPosition: l.waitlist_position || null,
         freeCancel: l.free_cancel,
         cancelBy: { date: l.cancel_by_date, time: l.cancel_by_time },
         venueChanged: l.venue_changed,
@@ -116,11 +120,51 @@ export async function cancelLesson(req, res, next) {
     const result = await Lesson.cancelBooking(req.user.id, sessionId, {
       acceptLostCredit: req.body?.acceptLostCredit === true,
     });
-    res.json(result);
+    // FSDP-105: the freed spot goes to the first student in line who can take it.
+    const filled = await Lesson.fillFromWaitlist(sessionId);
+    for (const booking of filled) {
+      Notices.waitlistBooked(booking.studentId, { ...booking, cancelNoticeHours: Lesson.CANCEL_NOTICE_HOURS });
+    }
+    // spotTaken tells the page the spot didn't stay free.
+    res.json({ ...result, spotTaken: filled.length > 0 });
   } catch (err) {
     if (err instanceof Lesson.BookingError) {
       return res.status(err.status).json({ message: err.message, code: err.code });
     }
     next(err);
+  }
+}
+
+// Sends a BookingError back to the browser, or passes anything else on.
+function sendError(err, res, next) {
+  if (err instanceof Lesson.BookingError) {
+    return res.status(err.status).json({ message: err.message, code: err.code });
+  }
+  next(err);
+}
+
+// POST /api/student/lessons/:sessionId/waitlist/join   (FSDP-105)
+// { position, waitlistCount }
+export async function joinWaitlist(req, res, next) {
+  const sessionId = readId(req.params.sessionId);
+  if (!sessionId) return res.status(400).json({ message: "That lesson couldn't be found." });
+
+  try {
+    res.status(201).json(await Lesson.joinWaitlist(req.user.id, sessionId));
+  } catch (err) {
+    sendError(err, res, next);
+  }
+}
+
+// POST /api/student/lessons/:sessionId/waitlist/leave   (FSDP-105)
+// { waitlistCount }
+export async function leaveWaitlist(req, res, next) {
+  const sessionId = readId(req.params.sessionId);
+  if (!sessionId) return res.status(400).json({ message: "That lesson couldn't be found." });
+
+  try {
+    res.json(await Lesson.leaveWaitlist(req.user.id, sessionId));
+  } catch (err) {
+    sendError(err, res, next);
   }
 }

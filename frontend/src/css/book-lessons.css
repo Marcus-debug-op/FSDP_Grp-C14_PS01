@@ -151,3 +151,10 @@
    pages' form styles are loaded. */
 .bk-filters label.bk-check input[type="checkbox"] { width: 1.1rem; min-width: 0; flex: 0 0 auto; margin: 0; padding: 0; }
 .bk-private-cta { margin-bottom: 1rem; }
+
+/* ---------- Waitlist for full lessons (FSDP-105) ---------- */
+.bk-waitlist { margin-top: auto; width: 100%; padding-top: 0.8rem; border-top: 1px solid var(--line); }
+.bk-waitlist .btn { margin-top: 0; }
+.bk-waitlist-place { margin: 0 0 0.3rem; font-weight: 600; color: var(--accent-text); }
+.bk-waitlist-hint { margin: 0 0 0.8rem; font-size: 0.9rem; color: var(--muted); }
+.bk-card:has(.bk-waitlist.is-waiting) { border-color: var(--accent); border-style: dashed; }

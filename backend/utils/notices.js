@@ -48,6 +48,29 @@ export function bookingConfirmed(studentId, booking) {
   });
 }
 
+// FSDP-105: a spot opened and the student was booked from the waitlist.
+// booking = one result of lessonModel.fillFromWaitlist
+export function waitlistBooked(studentId, booking) {
+  const { lesson } = booking;
+  const when = `${longDate(lesson.date)} at ${clock(lesson.startTime)}`;
+  return notify({
+    userId: studentId,
+    type: "waitlist_booked",
+    title: `Off the waitlist: ${lesson.title}, ${longDate(lesson.date)}`,
+    body: `A spot opened up, so you're now booked for ${lesson.title} on ${when} at ${lesson.centre}. This used ${plural(booking.creditUsed, "credit")}. You have ${plural(booking.creditsLeft, "credit")} left.`,
+    dedupeKey: `waitlist:${booking.bookingId}:${booking.bookedAtMs}`,
+    email: {
+      subject: `You're booked from the waitlist: ${lesson.title}, ${longDate(lesson.date)}`,
+      paragraphs: [
+        `Good news, a spot opened up in ${lesson.title} on ${when} at ${lesson.centre}, and you were next in line. You're now booked.`,
+        `This used ${plural(booking.creditUsed, "credit")}. You have ${plural(booking.creditsLeft, "credit")} left.`,
+        `If you can't make it, cancel at least ${booking.cancelNoticeHours} hours before the lesson to get your credit back. There are no make-up lessons.`,
+      ],
+      button: { label: "View my timetable", path: "/timetable" },
+    },
+  });
+}
+
 // FSDP-47: once Stripe confirms a payment. Only one email per payment.
 // item = { kind: 'membership' | 'credits', itemId }
 //     or { kind: 'grading', itemId: gradingSessionId, targetBeltId }   (FSDP-65)

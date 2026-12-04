@@ -1,0 +1,865 @@
+diff --git a/backend/controller/lessonController.js b/backend/controller/lessonController.js
+index 76b85a8..9004ef2 100644
+--- a/backend/controller/lessonController.js
++++ b/backend/controller/lessonController.js
+@@ -1,4 +1,5 @@
+-// CONTROLLER: browse, book and cancel group lessons (FSDP-50, FSDP-53, FSDP-55).
++// CONTROLLER: browse, book and cancel group lessons (FSDP-50, FSDP-53, FSDP-55),
++// and the waitlist for full ones (FSDP-105).
+ import * as Lesson from "../model/lessonModel.js";
+ import * as Student from "../model/studentModel.js";
+ import { listUpcomingForStudent as listMyPrivateLessons } from "../model/studentPrivateLessonModel.js";
+@@ -73,6 +74,9 @@ export async function listLessons(req, res, next) {
+         openToAll: l.open_to_all,
+         suitsBelt: l.suits_belt,
+         bookedByMe: l.booked_by_me,
++        waitlistCount: l.waitlist_count,
++        // The student's place in line (1 = next), or null if they're not waiting.
++        waitlistPosition: l.waitlist_position || null,
+         freeCancel: l.free_cancel,
+         cancelBy: { date: l.cancel_by_date, time: l.cancel_by_time },
+         venueChanged: l.venue_changed,
+@@ -116,7 +120,13 @@ export async function cancelLesson(req, res, next) {
+     const result = await Lesson.cancelBooking(req.user.id, sessionId, {
+       acceptLostCredit: req.body?.acceptLostCredit === true,
+     });
+-    res.json(result);
++    // FSDP-105: the freed spot goes to the first student in line who can take it.
++    const filled = await Lesson.fillFromWaitlist(sessionId);
++    for (const booking of filled) {
++      Notices.waitlistBooked(booking.studentId, { ...booking, cancelNoticeHours: Lesson.CANCEL_NOTICE_HOURS });
++    }
++    // spotTaken tells the page the spot didn't stay free.
++    res.json({ ...result, spotTaken: filled.length > 0 });
+   } catch (err) {
+     if (err instanceof Lesson.BookingError) {
+       return res.status(err.status).json({ message: err.message, code: err.code });
+@@ -124,3 +134,37 @@ export async function cancelLesson(req, res, next) {
+     next(err);
+   }
+ }
++
++// Sends a BookingError back to the browser, or passes anything else on.
++function sendError(err, res, next) {
++  if (err instanceof Lesson.BookingError) {
++    return res.status(err.status).json({ message: err.message, code: err.code });
++  }
++  next(err);
++}
++
++// POST /api/student/lessons/:sessionId/waitlist/join   (FSDP-105)
++// { position, waitlistCount }
++export async function joinWaitlist(req, res, next) {
++  const sessionId = readId(req.params.sessionId);
++  if (!sessionId) return res.status(400).json({ message: "That lesson couldn't be found." });
++
++  try {
++    res.status(201).json(await Lesson.joinWaitlist(req.user.id, sessionId));
++  } catch (err) {
++    sendError(err, res, next);
++  }
++}
++
++// POST /api/student/lessons/:sessionId/waitlist/leave   (FSDP-105)
++// { waitlistCount }
++export async function leaveWaitlist(req, res, next) {
++  const sessionId = readId(req.params.sessionId);
++  if (!sessionId) return res.status(400).json({ message: "That lesson couldn't be found." });
++
++  try {
++    res.json(await Lesson.leaveWaitlist(req.user.id, sessionId));
++  } catch (err) {
++    sendError(err, res, next);
++  }
++}
+diff --git a/backend/database/DATABASE.md b/backend/database/DATABASE.md
+index d43fdc9..a3e63a2 100644
+--- a/backend/database/DATABASE.md
++++ b/backend/database/DATABASE.md
+@@ -37,7 +37,7 @@ Only change tables you own. Changes to a SHARED table need the team's agreement
+ |---|---|
+ | Marcus (auth) | `users` |
+ | **SHARED** | `centres`, `belt_ranks`, `student_profiles` |
+-| qj – lessons, attendance, payments | `classes`, `class_sessions`, `bookings`, `attendance`, `payments` |
++| qj – lessons, attendance, payments | `classes`, `class_sessions`, `bookings`, `waitlist_entries`, `attendance`, `payments` |
+ | Membership / belt / grading teammate | `membership_plans`, `memberships`, `credit_packages`, `credit_transactions`, `belt_requirements`, `progress_notes`, `grading_sessions`, `grading_applications` |
+ 
+ Instructor-side attendance (roster) also writes to `attendance`. Use `method = 'manual'` and fill `recorded_by`.
+@@ -116,6 +116,7 @@ Instructor-side attendance (roster) also writes to `attendance`. Use `method = '
+ | `users.role` | student, instructor, admin |
+ | `class_sessions.status` | scheduled, completed, cancelled |
+ | `bookings.status` | booked, cancelled |
++| `waitlist_entries.status` | waiting, booked, left |
+ | `attendance.status` | present, late, absent, excused |
+ | `attendance.method` | qr, manual |
+ | `payments.purpose` | membership, credit_topup, grading_fee, other |
+@@ -125,7 +126,7 @@ Instructor-side attendance (roster) also writes to `attendance`. Use `method = '
+ | `grading_sessions.status` | scheduled, completed, cancelled |
+ | `grading_applications.status` | pending, approved, rejected, withdrawn, passed, failed |
+ | `private_lessons.status` | requested, scheduled, completed, no_show, cancelled, declined |
+-| `notifications.type` | welcome, booking_confirmed, payment_received, grading_eligible, grading_update, attendance_follow_up, lesson_cancelled, lesson_moved, private_lesson |
++| `notifications.type` | welcome, booking_confirmed, payment_received, grading_eligible, grading_update, attendance_follow_up, lesson_cancelled, lesson_moved, private_lesson, lesson_offer, cover_request, waitlist_booked |
+ | `notifications.email_status` | none, pending, sent, failed |
+ 
+ Adding a new value means a new migration that replaces the CHECK constraint, so tell the team first.
+diff --git a/backend/database/migrations/019_qj_class_waitlist.sql b/backend/database/migrations/019_qj_class_waitlist.sql
+new file mode 100644
+index 0000000..391e01b
+--- /dev/null
++++ b/backend/database/migrations/019_qj_class_waitlist.sql
+@@ -0,0 +1,43 @@
++-- 019 (qj): waitlist for full group lessons. FSDP-105.
++--
++-- When a lesson is full, a student can join its waitlist. When someone
++-- cancels, the first student in line who has enough credits and an active
++-- membership is booked automatically (see lessonModel.fillFromWaitlist).
++--
++-- Adds one new table (qj's, see DATABASE.md) and one new value to the
++-- notifications type list. No existing rows or columns change.
++-- Run after 018. Safe to run more than once.
++
++BEGIN;
++
++-- One row per student per session, the same as bookings. Leaving and joining
++-- again reuses the row and puts the student at the back of the line.
++--   waiting = in line
++--   booked  = got a place, from the waitlist or by booking a free spot
++--   left    = left the waitlist
++CREATE TABLE IF NOT EXISTS waitlist_entries (
++    id          SERIAL PRIMARY KEY,
++    session_id  INTEGER NOT NULL REFERENCES class_sessions(id) ON DELETE CASCADE,
++    student_id  INTEGER NOT NULL REFERENCES users(id),
++    status      VARCHAR(20) NOT NULL DEFAULT 'waiting'
++                CHECK (status IN ('waiting', 'booked', 'left')),
++    joined_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),   -- place in line
++    booking_id  INTEGER REFERENCES bookings(id),      -- set once a place is given
++    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++    UNIQUE (session_id, student_id)
++);
++
++-- The line for one session, in order.
++CREATE INDEX IF NOT EXISTS idx_waitlist_entries_line
++    ON waitlist_entries (session_id, joined_at, id) WHERE status = 'waiting';
++
++-- New notice type: booked from the waitlist.
++ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
++ALTER TABLE notifications ADD CONSTRAINT notifications_type_check CHECK (type IN (
++  'welcome', 'booking_confirmed', 'payment_received', 'grading_eligible', 'grading_update',
++  'attendance_follow_up', 'lesson_cancelled', 'lesson_moved', 'private_lesson',
++  'lesson_offer', 'cover_request', 'waitlist_booked'
++));
++
++COMMIT;
+diff --git a/backend/model/lessonModel.js b/backend/model/lessonModel.js
+index 5d5c11f..dcce48a 100644
+--- a/backend/model/lessonModel.js
++++ b/backend/model/lessonModel.js
+@@ -79,6 +79,14 @@ export async function listUpcoming(studentId, rankOrder, filters = {}) {
+                WHERE b.session_id = cs.id AND b.status = 'booked') AS booked,
+               EXISTS (SELECT 1 FROM bookings b
+                       WHERE b.session_id = cs.id AND b.student_id = $1 AND b.status = 'booked') AS booked_by_me,
++              -- FSDP-105: how many are waiting, and the student's place in line (0 = not waiting).
++              (SELECT COUNT(*)::int FROM waitlist_entries w
++               WHERE w.session_id = cs.id AND w.status = 'waiting') AS waitlist_count,
++              (SELECT COUNT(*)::int FROM waitlist_entries w
++               JOIN waitlist_entries me ON me.session_id = w.session_id
++                AND me.student_id = $1 AND me.status = 'waiting'
++               WHERE w.session_id = cs.id AND w.status = 'waiting'
++                 AND (w.joined_at, w.id) <= (me.joined_at, me.id)) AS waitlist_position,
+               ${FREE_CANCEL(8)} AS free_cancel,
+               to_char(${cancelBy(8)}, 'YYYY-MM-DD') AS cancel_by_date,
+               to_char(${cancelBy(8)}, 'HH24:MI') AS cancel_by_time
+@@ -153,118 +161,146 @@ function windowDates() {
+   );
+ }
+ 
+-// Books one group lesson and takes its credits, as one transaction.
+-// Checks, in order: the lesson can still be booked, the student has a
+-// membership on that day, hasn't booked it already, it isn't full, and
+-// they have enough credits.
+-export async function bookSession(studentId, sessionId) {
+-  const client = await pool.connect();
+-  try {
+-    await client.query("BEGIN");
++// Locks one session so two students can't both take the last spot, and
++// checks it can still be booked. Callers lock the student first, then the
++// session, so two transactions never end up waiting on each other.
++async function lockOpenSession(client, sessionId) {
++  const sessionResult = await client.query(
++    `SELECT cs.id, cs.status, cl.title, cl.capacity, cl.credit_cost, cl.is_active,
++            ce.name AS centre,
++            to_char(cs.session_date, 'YYYY-MM-DD') AS session_date,
++            to_char(cs.start_time, 'HH24:MI') AS start_time,
++            ${SESSION_START} <= NOW() AS has_started
++     FROM class_sessions cs
++     JOIN classes cl ON cl.id = cs.class_id
++     ${VENUE_JOIN}
++     WHERE cs.id = $1
++     FOR UPDATE OF cs`,
++    [sessionId]
++  );
++  const session = sessionResult.rows[0];
++  if (!session || !session.is_active || session.status === "cancelled") {
++    throw new BookingError(404, "This lesson isn't available any more.");
++  }
++  if (session.status === "completed" || session.has_started) {
++    throw new BookingError(409, "This lesson has already started, so it can't be booked.");
++  }
++  return session;
++}
+ 
+-    // Lock the student so two bookings at the same moment can't both
+-    // spend the same last credit.
+-    await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [studentId]);
++async function hasMembershipOn(client, studentId, date) {
++  const membership = await client.query(
++    `SELECT 1 FROM memberships
++     WHERE student_id = $1 AND status = 'active'
++       AND start_date <= $2::date AND end_date >= $2::date
++     LIMIT 1`,
++    [studentId, date]
++  );
++  return membership.rowCount > 0;
++}
+ 
+-    // Lock the session so two students can't both take the last spot.
+-    const sessionResult = await client.query(
+-      `SELECT cs.id, cs.status, cl.title, cl.capacity, cl.credit_cost, cl.is_active,
+-              ce.name AS centre,
+-              to_char(cs.session_date, 'YYYY-MM-DD') AS session_date,
+-              to_char(cs.start_time, 'HH24:MI') AS start_time,
+-              ${SESSION_START} <= NOW() AS has_started
+-       FROM class_sessions cs
+-       JOIN classes cl ON cl.id = cs.class_id
+-       ${VENUE_JOIN}
+-       WHERE cs.id = $1
+-       FOR UPDATE OF cs`,
+-      [sessionId]
+-    );
+-    const session = sessionResult.rows[0];
+-    if (!session || !session.is_active || session.status === "cancelled") {
+-      throw new BookingError(404, "This lesson isn't available any more.");
+-    }
+-    if (session.status === "completed" || session.has_started) {
+-      throw new BookingError(409, "This lesson has already started, so it can't be booked.");
+-    }
++const countBooked = async (client, sessionId) =>
++  (await client.query(
++    "SELECT COUNT(*)::int AS count FROM bookings WHERE session_id = $1 AND status = 'booked'",
++    [sessionId]
++  )).rows[0].count;
+ 
+-    const membership = await client.query(
+-      `SELECT 1 FROM memberships
+-       WHERE student_id = $1 AND status = 'active'
+-         AND start_date <= $2::date AND end_date >= $2::date
+-       LIMIT 1`,
+-      [studentId, session.session_date]
+-    );
+-    if (membership.rowCount === 0) {
+-      throw new BookingError(
+-        403,
+-        "You need an active membership on the day of this lesson. You can renew it on the Payments page."
+-      );
+-    }
++const getBalance = async (client, studentId) =>
++  (await client.query(
++    "SELECT COALESCE(SUM(change), 0)::int AS balance FROM credit_transactions WHERE student_id = $1",
++    [studentId]
++  )).rows[0].balance;
+ 
+-    const existing = await client.query(
+-      "SELECT status FROM bookings WHERE session_id = $1 AND student_id = $2",
+-      [sessionId, studentId]
++// The booking rules and the writes, for a student and session that are
++// already locked. Checks, in order: the student has a membership on that day,
++// hasn't booked it already, it isn't full, and they have enough credits.
++// Used by bookSession and by fillFromWaitlist, so both follow the same rules.
++async function placeBooking(client, studentId, session) {
++  if (!(await hasMembershipOn(client, studentId, session.session_date))) {
++    throw new BookingError(
++      403,
++      "You need an active membership on the day of this lesson. You can renew it on the Payments page."
+     );
+-    if (existing.rows[0]?.status === "booked") {
+-      throw new BookingError(409, "You've already booked this lesson.");
+-    }
++  }
+ 
+-    const taken = await client.query(
+-      "SELECT COUNT(*)::int AS count FROM bookings WHERE session_id = $1 AND status = 'booked'",
+-      [sessionId]
+-    );
+-    if (taken.rows[0].count >= session.capacity) {
+-      throw new BookingError(409, "Sorry, this lesson is full.");
+-    }
++  const existing = await client.query(
++    "SELECT status FROM bookings WHERE session_id = $1 AND student_id = $2",
++    [session.id, studentId]
++  );
++  if (existing.rows[0]?.status === "booked") {
++    throw new BookingError(409, "You've already booked this lesson.");
++  }
+ 
+-    const balanceResult = await client.query(
+-      "SELECT COALESCE(SUM(change), 0)::int AS balance FROM credit_transactions WHERE student_id = $1",
+-      [studentId]
++  if ((await countBooked(client, session.id)) >= session.capacity) {
++    throw new BookingError(409, "Sorry, this lesson is full.");
++  }
++
++  const balance = await getBalance(client, studentId);
++  const cost = session.credit_cost;
++  if (balance < cost) {
++    throw new BookingError(
++      409,
++      `This lesson needs ${cost} credit${cost === 1 ? "" : "s"} and you have ${balance}. You can top up on the Payments page.`
+     );
+-    const balance = balanceResult.rows[0].balance;
+-    const cost = session.credit_cost;
+-    if (balance < cost) {
+-      throw new BookingError(
+-        409,
+-        `This lesson needs ${cost} credit${cost === 1 ? "" : "s"} and you have ${balance}. You can top up on the Payments page.`
+-      );
+-    }
++  }
+ 
+-    // A student who cancelled this lesson before gets their old booking back
+-    // (bookings has one row per student per session).
+-    const booking = await client.query(
+-      `INSERT INTO bookings (session_id, student_id, status, booked_at)
+-       VALUES ($1, $2, 'booked', NOW())
+-       ON CONFLICT (session_id, student_id)
+-       DO UPDATE SET status = 'booked', booked_at = NOW(), cancelled_at = NULL
+-       RETURNING id, (EXTRACT(EPOCH FROM booked_at) * 1000)::bigint AS booked_at_ms`,
+-      [sessionId, studentId]
++  // A student who cancelled this lesson before gets their old booking back
++  // (bookings has one row per student per session).
++  const booking = await client.query(
++    `INSERT INTO bookings (session_id, student_id, status, booked_at)
++     VALUES ($1, $2, 'booked', NOW())
++     ON CONFLICT (session_id, student_id)
++     DO UPDATE SET status = 'booked', booked_at = NOW(), cancelled_at = NULL
++     RETURNING id, (EXTRACT(EPOCH FROM booked_at) * 1000)::bigint AS booked_at_ms`,
++    [session.id, studentId]
++  );
++  const bookingId = booking.rows[0].id;
++
++  if (cost > 0) {
++    await client.query(
++      `INSERT INTO credit_transactions (student_id, change, reason, booking_id, note)
++       VALUES ($1, $2, 'booking', $3, $4)`,
++      [studentId, -cost, bookingId, `Booked ${session.title} on ${session.session_date}`]
+     );
+-    const bookingId = booking.rows[0].id;
++  }
+ 
+-    if (cost > 0) {
+-      await client.query(
+-        `INSERT INTO credit_transactions (student_id, change, reason, booking_id, note)
+-         VALUES ($1, $2, 'booking', $3, $4)`,
+-        [studentId, -cost, bookingId, `Booked ${session.title} on ${session.session_date}`]
+-      );
+-    }
++  // FSDP-105: a student who was on the waitlist now has a place, so they
++  // leave the line.
++  await client.query(
++    `UPDATE waitlist_entries SET status = 'booked', booking_id = $3, updated_at = NOW()
++     WHERE session_id = $1 AND student_id = $2 AND status = 'waiting'`,
++    [session.id, studentId, bookingId]
++  );
++
++  return {
++    bookingId,
++    bookedAtMs: Number(booking.rows[0].booked_at_ms),
++    creditUsed: cost,
++    creditsLeft: balance - cost,
++    lesson: {
++      id: session.id,
++      title: session.title,
++      centre: session.centre,
++      date: session.session_date,
++      startTime: session.start_time,
++    },
++  };
++}
++
++// Books one group lesson and takes its credits, as one transaction.
++export async function bookSession(studentId, sessionId) {
++  const client = await pool.connect();
++  try {
++    await client.query("BEGIN");
++
++    // Lock the student so two bookings at the same moment can't both
++    // spend the same last credit.
++    await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [studentId]);
++    const session = await lockOpenSession(client, sessionId);
++    const result = await placeBooking(client, studentId, session);
+ 
+     await client.query("COMMIT");
+-    return {
+-      bookingId,
+-      bookedAtMs: Number(booking.rows[0].booked_at_ms),
+-      creditUsed: cost,
+-      creditsLeft: balance - cost,
+-      lesson: {
+-        id: session.id,
+-        title: session.title,
+-        centre: session.centre,
+-        date: session.session_date,
+-        startTime: session.start_time,
+-      },
+-    };
++    return result;
+   } catch (err) {
+     await client.query("ROLLBACK");
+     throw err;
+@@ -374,3 +410,164 @@ export async function cancelBooking(studentId, sessionId, { acceptLostCredit = f
+     client.release();
+   }
+ }
++
++// ---------- Waitlist for full lessons (FSDP-105) ----------
++// Table: waitlist_entries (migration 019). A student's place in line is the
++// order they joined in. When a spot opens, fillFromWaitlist books the first
++// student who can be booked, using the same rules as booking a free spot.
++
++// The student's place in line for one session (1 = next), and how many are waiting.
++async function linePosition(client, studentId, sessionId) {
++  const result = await client.query(
++    `SELECT
++       (SELECT COUNT(*)::int FROM waitlist_entries WHERE session_id = $1 AND status = 'waiting') AS waiting,
++       (SELECT COUNT(*)::int FROM waitlist_entries w
++        JOIN waitlist_entries me ON me.session_id = w.session_id AND me.student_id = $2 AND me.status = 'waiting'
++        WHERE w.session_id = $1 AND w.status = 'waiting'
++          AND (w.joined_at, w.id) <= (me.joined_at, me.id)) AS position`,
++    [sessionId, studentId]
++  );
++  return result.rows[0];
++}
++
++// Adds the student to the back of the line for a full lesson.
++// Joining is only for full lessons: if a spot is free, the student books it.
++// Students can join without enough credits, but they're skipped if they
++// still don't have enough when a spot opens.
++export async function joinWaitlist(studentId, sessionId) {
++  const client = await pool.connect();
++  try {
++    await client.query("BEGIN");
++    // Same lock order as booking: the student, then the session.
++    await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [studentId]);
++    const session = await lockOpenSession(client, sessionId);
++
++    if (!(await hasMembershipOn(client, studentId, session.session_date))) {
++      throw new BookingError(
++        403,
++        "You need an active membership on the day of this lesson to join its waitlist. You can renew it on the Payments page."
++      );
++    }
++
++    const booked = await client.query(
++      "SELECT 1 FROM bookings WHERE session_id = $1 AND student_id = $2 AND status = 'booked'",
++      [sessionId, studentId]
++    );
++    if (booked.rowCount > 0) throw new BookingError(409, "You've already booked this lesson.");
++
++    if ((await countBooked(client, sessionId)) < session.capacity) {
++      throw new BookingError(409, "A spot has just opened up, so you can book this lesson now.");
++    }
++
++    // Joining again after leaving reuses the row and goes to the back of the line.
++    const entry = await client.query(
++      `INSERT INTO waitlist_entries (session_id, student_id, status, joined_at)
++       VALUES ($1, $2, 'waiting', NOW())
++       ON CONFLICT (session_id, student_id)
++       DO UPDATE SET status = 'waiting', joined_at = NOW(), booking_id = NULL, updated_at = NOW()
++       WHERE waitlist_entries.status <> 'waiting'
++       RETURNING id`,
++      [sessionId, studentId]
++    );
++    if (entry.rowCount === 0) throw new BookingError(409, "You're already on the waitlist for this lesson.");
++
++    const { position, waiting } = await linePosition(client, studentId, sessionId);
++    await client.query("COMMIT");
++    return { position, waitlistCount: waiting };
++  } catch (err) {
++    await client.query("ROLLBACK");
++    throw err;
++  } finally {
++    client.release();
++  }
++}
++
++// Takes the student off the line. They can leave at any time.
++export async function leaveWaitlist(studentId, sessionId) {
++  const result = await pool.query(
++    `UPDATE waitlist_entries SET status = 'left', updated_at = NOW()
++     WHERE session_id = $1 AND student_id = $2 AND status = 'waiting'
++     RETURNING id`,
++    [sessionId, studentId]
++  );
++  if (result.rowCount === 0) throw new BookingError(404, "You're not on the waitlist for this lesson.");
++  const waiting = await pool.query(
++    "SELECT COUNT(*)::int AS count FROM waitlist_entries WHERE session_id = $1 AND status = 'waiting'",
++    [sessionId]
++  );
++  return { waitlistCount: waiting.rows[0].count };
++}
++
++// Gives free spots in a session to the students waiting for it, first in
++// line first. Call it after a spot opens (a booking was cancelled).
++// Each student is tried in their own transaction, locked in the same order as
++// a normal booking (student, then session), so this never deadlocks with one.
++// A student without enough credits or a membership on the day is skipped
++// and keeps their place for the next spot.
++// Never throws: the cancel that opened the spot has already been saved.
++// Returns [{ studentId, ...placeBooking result }] for everyone booked.
++export async function fillFromWaitlist(sessionId) {
++  const placed = [];
++  const tried = [];
++  try {
++    for (;;) {
++      const next = await pool.query(
++        `SELECT student_id FROM waitlist_entries
++         WHERE session_id = $1 AND status = 'waiting' AND NOT (student_id = ANY($2::int[]))
++         ORDER BY joined_at, id
++         LIMIT 1`,
++        [sessionId, tried]
++      );
++      const studentId = next.rows[0]?.student_id;
++      if (!studentId) break;
++      tried.push(studentId);
++
++      const client = await pool.connect();
++      let stop = false;
++      try {
++        await client.query("BEGIN");
++        await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [studentId]);
++
++        let session;
++        try {
++          session = await lockOpenSession(client, sessionId);
++        } catch (err) {
++          if (!(err instanceof BookingError)) throw err;
++          stop = true; // cancelled or already started: nobody else can be booked either
++        }
++        if (!stop && (await countBooked(client, sessionId)) >= session.capacity) stop = true;
++
++        // Still in line? They may have left or booked while we were looking.
++        const stillWaiting = !stop && (await client.query(
++          `SELECT 1 FROM waitlist_entries
++           WHERE session_id = $1 AND student_id = $2 AND status = 'waiting'
++           FOR UPDATE`,
++          [sessionId, studentId]
++        )).rowCount > 0;
++
++        if (stop || !stillWaiting) {
++          await client.query("ROLLBACK");
++        } else {
++          try {
++            const result = await placeBooking(client, studentId, session);
++            await client.query("COMMIT");
++            placed.push({ studentId, ...result });
++          } catch (err) {
++            await client.query("ROLLBACK");
++            if (!(err instanceof BookingError)) throw err;
++            // Not enough credits or no membership that day: try the next person.
++          }
++        }
++      } catch (err) {
++        await client.query("ROLLBACK").catch(() => {});
++        throw err;
++      } finally {
++        client.release();
++      }
++      if (stop) break;
++    }
++  } catch (err) {
++    console.error("Couldn't fill spot from waitlist", sessionId, err.message);
++  }
++  return placed;
++}
+diff --git a/backend/routes/studentRoutes.js b/backend/routes/studentRoutes.js
+index c7cdba0..1eb5e98 100644
+--- a/backend/routes/studentRoutes.js
++++ b/backend/routes/studentRoutes.js
+@@ -1,7 +1,7 @@
+ // ROUTES: student self-service portal. Every route needs a signed-in student.
+ import { Router } from "express";
+ import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
+-import { listLessons, bookLesson, cancelLesson } from "../controller/lessonController.js";
++import { listLessons, bookLesson, cancelLesson, joinWaitlist, leaveWaitlist } from "../controller/lessonController.js";
+ import { getDashboard, getProfile } from "../controller/studentController.js";
+ import { getApplicationStatus } from "../controller/studentApplicationStatusController.js";
+ import { getSettings, updateSettings } from "../controller/settingsController.js";
+@@ -35,6 +35,8 @@ router.patch("/settings", updateSettings);
+ router.get("/lessons", listLessons);                    // FSDP-50
+ router.post("/lessons/:sessionId/book", bookLesson);    // FSDP-53
+ router.post("/lessons/:sessionId/cancel", cancelLesson); // FSDP-55
++router.post("/lessons/:sessionId/waitlist/join", joinWaitlist);   // FSDP-105
++router.post("/lessons/:sessionId/waitlist/leave", leaveWaitlist); // FSDP-105
+ 
+ router.get("/timetable", getTimetable);                 // FSDP-41
+ router.get("/history", getHistory);                     // FSDP-59
+diff --git a/backend/utils/notices.js b/backend/utils/notices.js
+index 0bc3ebc..08add8e 100644
+--- a/backend/utils/notices.js
++++ b/backend/utils/notices.js
+@@ -48,6 +48,29 @@ export function bookingConfirmed(studentId, booking) {
+   });
+ }
+ 
++// FSDP-105: a spot opened and the student was booked from the waitlist.
++// booking = one result of lessonModel.fillFromWaitlist
++export function waitlistBooked(studentId, booking) {
++  const { lesson } = booking;
++  const when = `${longDate(lesson.date)} at ${clock(lesson.startTime)}`;
++  return notify({
++    userId: studentId,
++    type: "waitlist_booked",
++    title: `Off the waitlist: ${lesson.title}, ${longDate(lesson.date)}`,
++    body: `A spot opened up, so you're now booked for ${lesson.title} on ${when} at ${lesson.centre}. This used ${plural(booking.creditUsed, "credit")}. You have ${plural(booking.creditsLeft, "credit")} left.`,
++    dedupeKey: `waitlist:${booking.bookingId}:${booking.bookedAtMs}`,
++    email: {
++      subject: `You're booked from the waitlist: ${lesson.title}, ${longDate(lesson.date)}`,
++      paragraphs: [
++        `Good news, a spot opened up in ${lesson.title} on ${when} at ${lesson.centre}, and you were next in line. You're now booked.`,
++        `This used ${plural(booking.creditUsed, "credit")}. You have ${plural(booking.creditsLeft, "credit")} left.`,
++        `If you can't make it, cancel at least ${booking.cancelNoticeHours} hours before the lesson to get your credit back. There are no make-up lessons.`,
++      ],
++      button: { label: "View my timetable", path: "/timetable" },
++    },
++  });
++}
++
+ // FSDP-47: once Stripe confirms a payment. Only one email per payment.
+ // item = { kind: 'membership' | 'credits', itemId }
+ //     or { kind: 'grading', itemId: gradingSessionId, targetBeltId }   (FSDP-65)
+diff --git a/frontend/src/css/book-lessons.css b/frontend/src/css/book-lessons.css
+index cd85c2e..03df973 100644
+--- a/frontend/src/css/book-lessons.css
++++ b/frontend/src/css/book-lessons.css
+@@ -151,3 +151,10 @@
+    pages' form styles are loaded. */
+ .bk-filters label.bk-check input[type="checkbox"] { width: 1.1rem; min-width: 0; flex: 0 0 auto; margin: 0; padding: 0; }
+ .bk-private-cta { margin-bottom: 1rem; }
++
++/* ---------- Waitlist for full lessons (FSDP-105) ---------- */
++.bk-waitlist { margin-top: auto; width: 100%; padding-top: 0.8rem; border-top: 1px solid var(--line); }
++.bk-waitlist .btn { margin-top: 0; }
++.bk-waitlist-place { margin: 0 0 0.3rem; font-weight: 600; color: var(--accent-text); }
++.bk-waitlist-hint { margin: 0 0 0.8rem; font-size: 0.9rem; color: var(--muted); }
++.bk-card:has(.bk-waitlist.is-waiting) { border-color: var(--accent); border-style: dashed; }
+diff --git a/frontend/src/js/services/lessonService.js b/frontend/src/js/services/lessonService.js
+index b130353..4b2eaa2 100644
+--- a/frontend/src/js/services/lessonService.js
++++ b/frontend/src/js/services/lessonService.js
+@@ -53,13 +53,22 @@ export const bookLesson = (sessionId) =>
+ // Cancels the student's booking for a session (FSDP-55).
+ // Inside the notice period the server answers 409 with code "late_cancel"
+ // unless acceptLostCredit is true.
+-// { bookingId, refunded, lateCancel, creditsLeft, lesson: { id, title, centre, date, startTime } }
++// { bookingId, refunded, lateCancel, creditsLeft, spotTaken, lesson: { id, title, centre, date, startTime } }
++// spotTaken is true when the freed spot went straight to someone on the waitlist.
+ export const cancelLesson = (sessionId, { acceptLostCredit = false } = {}) =>
+   request(`/api/student/lessons/${encodeURIComponent(sessionId)}/cancel`, {
+     method: "POST",
+     body: JSON.stringify({ acceptLostCredit }),
+   });
+ 
++// FSDP-105: waitlist for a full group lesson.
++// join: { position, waitlistCount }   leave: { waitlistCount }
++export const joinWaitlist = (sessionId) =>
++  request(`/api/student/lessons/${encodeURIComponent(sessionId)}/waitlist/join`, { method: "POST" });
++
++export const leaveWaitlist = (sessionId) =>
++  request(`/api/student/lessons/${encodeURIComponent(sessionId)}/waitlist/leave`, { method: "POST" });
++
+ // FSDP-41: the student's lessons for the week containing `week` ("YYYY-MM-DD").
+ // { weekStart, thisWeek, today, items: [...] }
+ export const getTimetable = (week) =>
+diff --git a/frontend/src/jsx/pages/student/BookLessons.jsx b/frontend/src/jsx/pages/student/BookLessons.jsx
+index bc39c7b..4cd68e7 100644
+--- a/frontend/src/jsx/pages/student/BookLessons.jsx
++++ b/frontend/src/jsx/pages/student/BookLessons.jsx
+@@ -5,13 +5,14 @@ import ScrollReveal from "../../components/ScrollReveal.jsx";
+ import Dropdown from "../../components/Dropdown.jsx";
+ import CancelBooking from "../../components/student/CancelBooking.jsx";
+ import PrivateLessons from "../../components/student/PrivateLessons.jsx";
+-import { getLessons, bookLesson } from "../../../js/services/lessonService.js";
++import { getLessons, bookLesson, joinWaitlist, leaveWaitlist } from "../../../js/services/lessonService.js";
+ import { formatTime, formatDayHeading, formatShortDate } from "../../../js/utils/formatters.js";
+ import "../../../css/content.css";
+ import "../../../css/book-lessons.css";
+ 
+ // FSDP-50 Browse available lessons + FSDP-53 Book a group lesson
+-// + FSDP-55 Cancel a booking + FSDP-54 Request a 1-on-1 session.
++// + FSDP-55 Cancel a booking + FSDP-54 Request a 1-on-1 session
++// + FSDP-105 Waitlist for full classes.
+ // Lessons for the next two weeks at every dojo. Booking uses credits and
+ // needs an active membership; the server checks every rule again.
+ 
+@@ -37,6 +38,13 @@ const TYPES = [
+ 
+ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+ 
++// 1 -> "1st", 2 -> "2nd", 11 -> "11th", 23 -> "23rd"
++function ordinal(n) {
++  const tens = n % 100;
++  if (tens >= 11 && tens <= 13) return `${n}th`;
++  return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
++}
++
+ function levelText(lesson) {
+   if (lesson.openToAll) return "All levels";
+   if (lesson.minBelt && lesson.maxBelt) return `${lesson.minBelt} to ${lesson.maxBelt}`;
+@@ -50,7 +58,10 @@ function dateHeading(ymd) {
+ }
+ 
+ // One lesson card. "Book" opens a small confirm step inside the card.
+-function LessonCard({ lesson, credits, noticeHours, confirming, busy, onAsk, onCancel, onConfirm, onBookingCancelled }) {
++function LessonCard({
++  lesson, credits, noticeHours, confirming, busy,
++  onAsk, onCancel, onConfirm, onBookingCancelled, onJoinWaitlist, onLeaveWaitlist,
++}) {
+   const full = lesson.spotsLeft === 0;
+   const notEnough = credits < lesson.creditCost;
+   const cost = plural(lesson.creditCost, "credit");
+@@ -63,8 +74,32 @@ function LessonCard({ lesson, credits, noticeHours, confirming, busy, onAsk, onC
+         <CancelBooking lesson={lesson} noticeHours={noticeHours} onCancelled={onBookingCancelled} />
+       </div>
+     );
++  } else if (lesson.waitlistPosition) {
++    // FSDP-105: on the waitlist. A spot is given automatically, first in line first.
++    action = (
++      <div className="bk-waitlist is-waiting">
++        <p className="bk-waitlist-place">On the waitlist: {ordinal(lesson.waitlistPosition)} in line</p>
++        <p className="bk-waitlist-hint">
++          {notEnough
++            ? `You'll be skipped unless you have ${cost} when a spot opens.`
++            : `If a spot opens, you're booked automatically and ${cost} ${lesson.creditCost === 1 ? "is" : "are"} taken. We'll email you.`}
++        </p>
++        <button type="button" className="btn btn-outline btn-small" onClick={onLeaveWaitlist} disabled={busy}>
++          {busy ? "Leaving..." : "Leave waitlist"}
++        </button>
++      </div>
++    );
+   } else if (full) {
+-    action = <button type="button" className="btn btn-outline btn-small" disabled>Full</button>;
++    action = (
++      <div className="bk-waitlist">
++        <p className="bk-waitlist-hint">
++          {lesson.waitlistCount > 0 ? `${lesson.waitlistCount} already waiting.` : "Nobody is waiting yet."}
++        </p>
++        <button type="button" className="btn btn-outline btn-small" onClick={onJoinWaitlist} disabled={busy}>
++          {busy ? "Joining..." : "Join waitlist"}
++        </button>
++      </div>
++    );
+   } else if (confirming) {
+     action = (
+       <div className="bk-confirm" role="group" aria-label={`Confirm booking for ${lesson.title}`}>
+@@ -115,7 +150,9 @@ function LessonCard({ lesson, credits, noticeHours, confirming, busy, onAsk, onC
+         <div><dt>Level</dt><dd>{levelText(lesson)}</dd></div>
+         <div>
+           <dt>Spots</dt>
+-          <dd className={lesson.spotsLeft <= 3 ? "bk-low" : ""}>{full ? "Full" : `${lesson.spotsLeft} left`}</dd>
++          <dd className={lesson.spotsLeft <= 3 ? "bk-low" : ""}>
++            {full ? `Full${lesson.waitlistCount > 0 ? `, ${lesson.waitlistCount} waiting` : ""}` : `${lesson.spotsLeft} left`}
++          </dd>
+         </div>
+       </dl>
+       {action}
+@@ -232,9 +269,13 @@ export default function BookLessons() {
+       ...current,
+       credits: result.creditsLeft,
+       lessons: current.lessons.map((l) =>
+-        l.id === lesson.id ? { ...l, bookedByMe: false, spotsLeft: l.spotsLeft + 1 } : l
++        l.id === lesson.id
++          ? { ...l, bookedByMe: false, spotsLeft: result.spotTaken ? l.spotsLeft : l.spotsLeft + 1 }
++          : l
+       ),
+     }));
++    // The spot went to someone on the waitlist, so get the new line length.
++    if (result.spotTaken) setReloadCount((n) => n + 1);
+     const when = `${lesson.title} on ${formatShortDate(lesson.date)} at ${formatTime(lesson.startTime)}`;
+     setMessage({
+       type: "success",
+@@ -245,6 +286,54 @@ export default function BookLessons() {
+     });
+   }
+ 
++  // FSDP-105: joining and leaving a full lesson's waitlist.
++  function updateLesson(id, changes) {
++    setData((current) => ({
++      ...current,
++      lessons: current.lessons.map((l) => (l.id === id ? { ...l, ...changes } : l)),
++    }));
++  }
++
++  async function joinLine(lesson) {
++    setBusyId(lesson.id);
++    setMessage(null);
++    try {
++      const result = await joinWaitlist(lesson.id);
++      updateLesson(lesson.id, { waitlistPosition: result.position, waitlistCount: result.waitlistCount });
++      setMessage({
++        type: "success",
++        text: `You're ${ordinal(result.position)} in line for ${lesson.title} on ${formatShortDate(lesson.date)}. If a spot opens, you'll be booked automatically and get an email.`,
++        link: null,
++      });
++    } catch (err) {
++      setMessage({
++        type: "error",
++        text: err.message,
++        link: err.status === 403 ? { to: "/payments", label: "Go to Payments" } : null,
++      });
++      // A spot may have opened, or the lesson changed, so refresh.
++      if (err.status === 409 || err.status === 404) setReloadCount((n) => n + 1);
++    } finally {
++      setBusyId(null);
++    }
++  }
++
++  async function leaveLine(lesson) {
++    setBusyId(lesson.id);
++    setMessage(null);
++    try {
++      const result = await leaveWaitlist(lesson.id);
++      updateLesson(lesson.id, { waitlistPosition: null, waitlistCount: result.waitlistCount });
++      setMessage({ type: "success", text: `You've left the waitlist for ${lesson.title} on ${formatShortDate(lesson.date)}.`, link: null });
++    } catch (err) {
++      setMessage({ type: "error", text: err.message, link: null });
++      // They may have just been booked from the line, so refresh.
++      setReloadCount((n) => n + 1);
++    } finally {
++      setBusyId(null);
++    }
++  }
++
+   // Group lessons and the student's own 1-on-1s, in time order.
+   const lessons = [...(data?.lessons || []), ...(data?.privateLessons || [])].sort((a, b) =>
+     `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`)
+@@ -417,6 +506,8 @@ export default function BookLessons() {
+                       onCancel={() => setConfirmId(null)}
+                       onConfirm={() => confirmBooking(lesson)}
+                       onBookingCancelled={(result) => bookingCancelled(lesson, result)}
++                      onJoinWaitlist={() => joinLine(lesson)}
++                      onLeaveWaitlist={() => leaveLine(lesson)}
+                     />
+                   ))}
+                 </div>
+diff --git a/frontend/src/jsx/pages/student/Inbox.jsx b/frontend/src/jsx/pages/student/Inbox.jsx
+index 8901197..4431eb7 100644
+--- a/frontend/src/jsx/pages/student/Inbox.jsx
++++ b/frontend/src/jsx/pages/student/Inbox.jsx
+@@ -13,6 +13,7 @@ const NOTICE_KANJI = {
+   lesson_cancelled: "休",
+   lesson_moved: "移",
+   private_lesson: "個",
++  waitlist_booked: "待",
+ };
+ 
+ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

@@ -37,7 +37,7 @@ Only change tables you own. Changes to a SHARED table need the team's agreement 
 |---|---|
 | Marcus (auth) | `users` |
 | **SHARED** | `centres`, `belt_ranks`, `student_profiles` |
-| qj – lessons, attendance, payments | `classes`, `class_sessions`, `bookings`, `attendance`, `payments` |
+| qj – lessons, attendance, payments | `classes`, `class_sessions`, `bookings`, `waitlist_entries`, `attendance`, `payments` |
 | Membership / belt / grading teammate | `membership_plans`, `memberships`, `credit_packages`, `credit_transactions`, `belt_requirements`, `progress_notes`, `grading_sessions`, `grading_applications` |
 
 Instructor-side attendance (roster) also writes to `attendance`. Use `method = 'manual'` and fill `recorded_by`.
@@ -116,6 +116,7 @@ Instructor-side attendance (roster) also writes to `attendance`. Use `method = '
 | `users.role` | student, instructor, admin |
 | `class_sessions.status` | scheduled, completed, cancelled |
 | `bookings.status` | booked, cancelled |
+| `waitlist_entries.status` | waiting, booked, left |
 | `attendance.status` | present, late, absent, excused |
 | `attendance.method` | qr, manual |
 | `payments.purpose` | membership, credit_topup, grading_fee, other |
@@ -125,7 +126,7 @@ Instructor-side attendance (roster) also writes to `attendance`. Use `method = '
 | `grading_sessions.status` | scheduled, completed, cancelled |
 | `grading_applications.status` | pending, approved, rejected, withdrawn, passed, failed |
 | `private_lessons.status` | requested, scheduled, completed, no_show, cancelled, declined |
-| `notifications.type` | welcome, booking_confirmed, payment_received, grading_eligible, grading_update, attendance_follow_up, lesson_cancelled, lesson_moved, private_lesson |
+| `notifications.type` | welcome, booking_confirmed, payment_received, grading_eligible, grading_update, attendance_follow_up, lesson_cancelled, lesson_moved, private_lesson, lesson_offer, cover_request, waitlist_booked |
 | `notifications.email_status` | none, pending, sent, failed |
 
 Adding a new value means a new migration that replaces the CHECK constraint, so tell the team first.

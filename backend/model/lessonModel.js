@@ -79,6 +79,14 @@ export async function listUpcoming(studentId, rankOrder, filters = {}) {
                WHERE b.session_id = cs.id AND b.status = 'booked') AS booked,
               EXISTS (SELECT 1 FROM bookings b
                       WHERE b.session_id = cs.id AND b.student_id = $1 AND b.status = 'booked') AS booked_by_me,
+              -- FSDP-105: how many are waiting, and the student's place in line (0 = not waiting).
+              (SELECT COUNT(*)::int FROM waitlist_entries w
+               WHERE w.session_id = cs.id AND w.status = 'waiting') AS waitlist_count,
+              (SELECT COUNT(*)::int FROM waitlist_entries w
+               JOIN waitlist_entries me ON me.session_id = w.session_id
+                AND me.student_id = $1 AND me.status = 'waiting'
+               WHERE w.session_id = cs.id AND w.status = 'waiting'
+                 AND (w.joined_at, w.id) <= (me.joined_at, me.id)) AS waitlist_position,
               ${FREE_CANCEL(8)} AS free_cancel,
               to_char(${cancelBy(8)}, 'YYYY-MM-DD') AS cancel_by_date,
               to_char(${cancelBy(8)}, 'HH24:MI') AS cancel_by_time
@@ -153,10 +161,133 @@ function windowDates() {
   );
 }
 
+// Locks one session so two students can't both take the last spot, and
+// checks it can still be booked. Callers lock the student first, then the
+// session, so two transactions never end up waiting on each other.
+async function lockOpenSession(client, sessionId) {
+  const sessionResult = await client.query(
+    `SELECT cs.id, cs.status, cl.title, cl.capacity, cl.credit_cost, cl.is_active,
+            ce.name AS centre,
+            to_char(cs.session_date, 'YYYY-MM-DD') AS session_date,
+            to_char(cs.start_time, 'HH24:MI') AS start_time,
+            ${SESSION_START} <= NOW() AS has_started
+     FROM class_sessions cs
+     JOIN classes cl ON cl.id = cs.class_id
+     ${VENUE_JOIN}
+     WHERE cs.id = $1
+     FOR UPDATE OF cs`,
+    [sessionId]
+  );
+  const session = sessionResult.rows[0];
+  if (!session || !session.is_active || session.status === "cancelled") {
+    throw new BookingError(404, "This lesson isn't available any more.");
+  }
+  if (session.status === "completed" || session.has_started) {
+    throw new BookingError(409, "This lesson has already started, so it can't be booked.");
+  }
+  return session;
+}
+
+async function hasMembershipOn(client, studentId, date) {
+  const membership = await client.query(
+    `SELECT 1 FROM memberships
+     WHERE student_id = $1 AND status = 'active'
+       AND start_date <= $2::date AND end_date >= $2::date
+     LIMIT 1`,
+    [studentId, date]
+  );
+  return membership.rowCount > 0;
+}
+
+const countBooked = async (client, sessionId) =>
+  (await client.query(
+    "SELECT COUNT(*)::int AS count FROM bookings WHERE session_id = $1 AND status = 'booked'",
+    [sessionId]
+  )).rows[0].count;
+
+const getBalance = async (client, studentId) =>
+  (await client.query(
+    "SELECT COALESCE(SUM(change), 0)::int AS balance FROM credit_transactions WHERE student_id = $1",
+    [studentId]
+  )).rows[0].balance;
+
+// The booking rules and the writes, for a student and session that are
+// already locked. Checks, in order: the student has a membership on that day,
+// hasn't booked it already, it isn't full, and they have enough credits.
+// Used by bookSession and by fillFromWaitlist, so both follow the same rules.
+async function placeBooking(client, studentId, session) {
+  if (!(await hasMembershipOn(client, studentId, session.session_date))) {
+    throw new BookingError(
+      403,
+      "You need an active membership on the day of this lesson. You can renew it on the Payments page."
+    );
+  }
+
+  const existing = await client.query(
+    "SELECT status FROM bookings WHERE session_id = $1 AND student_id = $2",
+    [session.id, studentId]
+  );
+  if (existing.rows[0]?.status === "booked") {
+    throw new BookingError(409, "You've already booked this lesson.");
+  }
+
+  if ((await countBooked(client, session.id)) >= session.capacity) {
+    throw new BookingError(409, "Sorry, this lesson is full.");
+  }
+
+  const balance = await getBalance(client, studentId);
+  const cost = session.credit_cost;
+  if (balance < cost) {
+    throw new BookingError(
+      409,
+      `This lesson needs ${cost} credit${cost === 1 ? "" : "s"} and you have ${balance}. You can top up on the Payments page.`
+    );
+  }
+
+  // A student who cancelled this lesson before gets their old booking back
+  // (bookings has one row per student per session).
+  const booking = await client.query(
+    `INSERT INTO bookings (session_id, student_id, status, booked_at)
+     VALUES ($1, $2, 'booked', NOW())
+     ON CONFLICT (session_id, student_id)
+     DO UPDATE SET status = 'booked', booked_at = NOW(), cancelled_at = NULL
+     RETURNING id, (EXTRACT(EPOCH FROM booked_at) * 1000)::bigint AS booked_at_ms`,
+    [session.id, studentId]
+  );
+  const bookingId = booking.rows[0].id;
+
+  if (cost > 0) {
+    await client.query(
+      `INSERT INTO credit_transactions (student_id, change, reason, booking_id, note)
+       VALUES ($1, $2, 'booking', $3, $4)`,
+      [studentId, -cost, bookingId, `Booked ${session.title} on ${session.session_date}`]
+    );
+  }
+
+  // FSDP-105: a student who was on the waitlist now has a place, so they
+  // leave the line.
+  await client.query(
+    `UPDATE waitlist_entries SET status = 'booked', booking_id = $3, updated_at = NOW()
+     WHERE session_id = $1 AND student_id = $2 AND status = 'waiting'`,
+    [session.id, studentId, bookingId]
+  );
+
+  return {
+    bookingId,
+    bookedAtMs: Number(booking.rows[0].booked_at_ms),
+    creditUsed: cost,
+    creditsLeft: balance - cost,
+    lesson: {
+      id: session.id,
+      title: session.title,
+      centre: session.centre,
+      date: session.session_date,
+      startTime: session.start_time,
+    },
+  };
+}
+
 // Books one group lesson and takes its credits, as one transaction.
-// Checks, in order: the lesson can still be booked, the student has a
-// membership on that day, hasn't booked it already, it isn't full, and
-// they have enough credits.
 export async function bookSession(studentId, sessionId) {
   const client = await pool.connect();
   try {
@@ -165,106 +296,11 @@ export async function bookSession(studentId, sessionId) {
     // Lock the student so two bookings at the same moment can't both
     // spend the same last credit.
     await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [studentId]);
-
-    // Lock the session so two students can't both take the last spot.
-    const sessionResult = await client.query(
-      `SELECT cs.id, cs.status, cl.title, cl.capacity, cl.credit_cost, cl.is_active,
-              ce.name AS centre,
-              to_char(cs.session_date, 'YYYY-MM-DD') AS session_date,
-              to_char(cs.start_time, 'HH24:MI') AS start_time,
-              ${SESSION_START} <= NOW() AS has_started
-       FROM class_sessions cs
-       JOIN classes cl ON cl.id = cs.class_id
-       ${VENUE_JOIN}
-       WHERE cs.id = $1
-       FOR UPDATE OF cs`,
-      [sessionId]
-    );
-    const session = sessionResult.rows[0];
-    if (!session || !session.is_active || session.status === "cancelled") {
-      throw new BookingError(404, "This lesson isn't available any more.");
-    }
-    if (session.status === "completed" || session.has_started) {
-      throw new BookingError(409, "This lesson has already started, so it can't be booked.");
-    }
-
-    const membership = await client.query(
-      `SELECT 1 FROM memberships
-       WHERE student_id = $1 AND status = 'active'
-         AND start_date <= $2::date AND end_date >= $2::date
-       LIMIT 1`,
-      [studentId, session.session_date]
-    );
-    if (membership.rowCount === 0) {
-      throw new BookingError(
-        403,
-        "You need an active membership on the day of this lesson. You can renew it on the Payments page."
-      );
-    }
-
-    const existing = await client.query(
-      "SELECT status FROM bookings WHERE session_id = $1 AND student_id = $2",
-      [sessionId, studentId]
-    );
-    if (existing.rows[0]?.status === "booked") {
-      throw new BookingError(409, "You've already booked this lesson.");
-    }
-
-    const taken = await client.query(
-      "SELECT COUNT(*)::int AS count FROM bookings WHERE session_id = $1 AND status = 'booked'",
-      [sessionId]
-    );
-    if (taken.rows[0].count >= session.capacity) {
-      throw new BookingError(409, "Sorry, this lesson is full.");
-    }
-
-    const balanceResult = await client.query(
-      "SELECT COALESCE(SUM(change), 0)::int AS balance FROM credit_transactions WHERE student_id = $1",
-      [studentId]
-    );
-    const balance = balanceResult.rows[0].balance;
-    const cost = session.credit_cost;
-    if (balance < cost) {
-      throw new BookingError(
-        409,
-        `This lesson needs ${cost} credit${cost === 1 ? "" : "s"} and you have ${balance}. You can top up on the Payments page.`
-      );
-    }
-
-    // A student who cancelled this lesson before gets their old booking back
-    // (bookings has one row per student per session).
-    const booking = await client.query(
-      `INSERT INTO bookings (session_id, student_id, status, booked_at)
-       VALUES ($1, $2, 'booked', NOW())
-       ON CONFLICT (session_id, student_id)
-       DO UPDATE SET status = 'booked', booked_at = NOW(), cancelled_at = NULL
-       RETURNING id, (EXTRACT(EPOCH FROM booked_at) * 1000)::bigint AS booked_at_ms`,
-      [sessionId, studentId]
-    );
-    const bookingId = booking.rows[0].id;
-
-    if (cost > 0) {
-      await client.query(
-        `INSERT INTO credit_transactions (student_id, change, reason, booking_id, note)
-         VALUES ($1, $2, 'booking', $3, $4)`,
-        [studentId, -cost, bookingId, `Booked ${session.title} on ${session.session_date}`]
-      );
-    }
+    const session = await lockOpenSession(client, sessionId);
+    const result = await placeBooking(client, studentId, session);
 
     await client.query("COMMIT");
-    return {
-      bookingId,
-      bookedAtMs: Number(booking.rows[0].booked_at_ms),
-      creditUsed: cost,
-      creditsLeft: balance - cost,
-      lesson: {
-        id: session.id,
-        title: session.title,
-        centre: session.centre,
-        date: session.session_date,
-        startTime: session.start_time,
-      },
-    };
+    return result;
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;
@@ -373,4 +409,165 @@ export async function cancelBooking(studentId, sessionId, { acceptLostCredit = f
   } finally {
     client.release();
   }
+}
+
+// ---------- Waitlist for full lessons (FSDP-105) ----------
+// Table: waitlist_entries (migration 019). A student's place in line is the
+// order they joined in. When a spot opens, fillFromWaitlist books the first
+// student who can be booked, using the same rules as booking a free spot.
+
+// The student's place in line for one session (1 = next), and how many are waiting.
+async function linePosition(client, studentId, sessionId) {
+  const result = await client.query(
+    `SELECT
+       (SELECT COUNT(*)::int FROM waitlist_entries WHERE session_id = $1 AND status = 'waiting') AS waiting,
+       (SELECT COUNT(*)::int FROM waitlist_entries w
+        JOIN waitlist_entries me ON me.session_id = w.session_id AND me.student_id = $2 AND me.status = 'waiting'
+        WHERE w.session_id = $1 AND w.status = 'waiting'
+          AND (w.joined_at, w.id) <= (me.joined_at, me.id)) AS position`,
+    [sessionId, studentId]
+  );
+  return result.rows[0];
+}
+
+// Adds the student to the back of the line for a full lesson.
+// Joining is only for full lessons: if a spot is free, the student books it.
+// Students can join without enough credits, but they're skipped if they
+// still don't have enough when a spot opens.
+export async function joinWaitlist(studentId, sessionId) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Same lock order as booking: the student, then the session.
+    await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [studentId]);
+    const session = await lockOpenSession(client, sessionId);
+
+    if (!(await hasMembershipOn(client, studentId, session.session_date))) {
+      throw new BookingError(
+        403,
+        "You need an active membership on the day of this lesson to join its waitlist. You can renew it on the Payments page."
+      );
+    }
+
+    const booked = await client.query(
+      "SELECT 1 FROM bookings WHERE session_id = $1 AND student_id = $2 AND status = 'booked'",
+      [sessionId, studentId]
+    );
+    if (booked.rowCount > 0) throw new BookingError(409, "You've already booked this lesson.");
+
+    if ((await countBooked(client, sessionId)) < session.capacity) {
+      throw new BookingError(409, "A spot has just opened up, so you can book this lesson now.");
+    }
+
+    // Joining again after leaving reuses the row and goes to the back of the line.
+    const entry = await client.query(
+      `INSERT INTO waitlist_entries (session_id, student_id, status, joined_at)
+       VALUES ($1, $2, 'waiting', NOW())
+       ON CONFLICT (session_id, student_id)
+       DO UPDATE SET status = 'waiting', joined_at = NOW(), booking_id = NULL, updated_at = NOW()
+       WHERE waitlist_entries.status <> 'waiting'
+       RETURNING id`,
+      [sessionId, studentId]
+    );
+    if (entry.rowCount === 0) throw new BookingError(409, "You're already on the waitlist for this lesson.");
+
+    const { position, waiting } = await linePosition(client, studentId, sessionId);
+    await client.query("COMMIT");
+    return { position, waitlistCount: waiting };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Takes the student off the line. They can leave at any time.
+export async function leaveWaitlist(studentId, sessionId) {
+  const result = await pool.query(
+    `UPDATE waitlist_entries SET status = 'left', updated_at = NOW()
+     WHERE session_id = $1 AND student_id = $2 AND status = 'waiting'
+     RETURNING id`,
+    [sessionId, studentId]
+  );
+  if (result.rowCount === 0) throw new BookingError(404, "You're not on the waitlist for this lesson.");
+  const waiting = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM waitlist_entries WHERE session_id = $1 AND status = 'waiting'",
+    [sessionId]
+  );
+  return { waitlistCount: waiting.rows[0].count };
+}
+
+// Gives free spots in a session to the students waiting for it, first in
+// line first. Call it after a spot opens (a booking was cancelled).
+// Each student is tried in their own transaction, locked in the same order as
+// a normal booking (student, then session), so this never deadlocks with one.
+// A student without enough credits or a membership on the day is skipped
+// and keeps their place for the next spot.
+// Never throws: the cancel that opened the spot has already been saved.
+// Returns [{ studentId, ...placeBooking result }] for everyone booked.
+export async function fillFromWaitlist(sessionId) {
+  const placed = [];
+  const tried = [];
+  try {
+    for (;;) {
+      const next = await pool.query(
+        `SELECT student_id FROM waitlist_entries
+         WHERE session_id = $1 AND status = 'waiting' AND NOT (student_id = ANY($2::int[]))
+         ORDER BY joined_at, id
+         LIMIT 1`,
+        [sessionId, tried]
+      );
+      const studentId = next.rows[0]?.student_id;
+      if (!studentId) break;
+      tried.push(studentId);
+
+      const client = await pool.connect();
+      let stop = false;
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [studentId]);
+
+        let session;
+        try {
+          session = await lockOpenSession(client, sessionId);
+        } catch (err) {
+          if (!(err instanceof BookingError)) throw err;
+          stop = true; // cancelled or already started: nobody else can be booked either
+        }
+        if (!stop && (await countBooked(client, sessionId)) >= session.capacity) stop = true;
+
+        // Still in line? They may have left or booked while we were looking.
+        const stillWaiting = !stop && (await client.query(
+          `SELECT 1 FROM waitlist_entries
+           WHERE session_id = $1 AND student_id = $2 AND status = 'waiting'
+           FOR UPDATE`,
+          [sessionId, studentId]
+        )).rowCount > 0;
+
+        if (stop || !stillWaiting) {
+          await client.query("ROLLBACK");
+        } else {
+          try {
+            const result = await placeBooking(client, studentId, session);
+            await client.query("COMMIT");
+            placed.push({ studentId, ...result });
+          } catch (err) {
+            await client.query("ROLLBACK");
+            if (!(err instanceof BookingError)) throw err;
+            // Not enough credits or no membership that day: try the next person.
+          }
+        }
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+      if (stop) break;
+    }
+  } catch (err) {
+    console.error("Couldn't fill spot from waitlist", sessionId, err.message);
+  }
+  return placed;
 }
