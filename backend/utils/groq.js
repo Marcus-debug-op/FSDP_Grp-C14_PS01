@@ -48,7 +48,9 @@ export async function askGroq({ systemInstruction, history }, retried = false) {
   }
   if (!response.ok) {
     // Groq's status and message only (never the key).
-    throw new Error(`Groq API error ${response.status}: ${body.error?.message || "no details"}`);
+    const err = new Error(`Groq API error ${response.status}: ${body.error?.message || "no details"}`);
+    err.status = response.status;
+    throw err;
   }
   const text = (body.choices?.[0]?.message?.content || "").trim();
   if (!text) {

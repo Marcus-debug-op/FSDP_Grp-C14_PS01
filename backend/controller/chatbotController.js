@@ -178,6 +178,7 @@ function cleanHistory(history) {
 // Replies Tomo can give without asking the AI: greetings and thanks. They are
 // instant, always work, and don't use the AI's free per-minute limit.
 const GREETING = /^(hi+|hello+|hey+|hiya|yo|sup|hai|helo|hallo|halo|good (morning|afternoon|evening)|morning|konn?ichiwa|ohayo(u|o)?|ohayou gozaimasu|osu|oss)[\s!.,?~:)]*$/i;
+const HELP = /^(help|help me|\?+|what can you do\??|what do you do\??|menu|options|commands|start)[\s!.,?~:)]*$/i;
 const THANKS = /^(thanks?( you)?( so much)?|thank u|thx|ty|tq|arigato(u)?( gozaimasu)?|domo|ok(ay)?|cool|nice|great|alright|got it)[\s!.,~:)]*$/i;
 const STARTER_SUGGESTIONS = ["What classes can I book this week?", "When is my next class?", "Can I grade for my next belt yet?"];
 
@@ -189,11 +190,24 @@ function quickReply(message, firstName) {
       suggestions: STARTER_SUGGESTIONS,
     };
   }
+  if (HELP.test(message)) {
+    return {
+      reply: `Of course${name}! Here's what I can help with:\n• Classes you can book, and your next booked class\n• Your credits, and how to top up\n• Your membership and when it ends\n• Your belt, grading eligibility and the next grading\n• How to check in, cancel a booking or use the app\nJust ask, for example "What classes can I book this week?"`,
+      suggestions: STARTER_SUGGESTIONS,
+    };
+  }
   if (THANKS.test(message)) {
     return { reply: `You're welcome${name}! Anything else I can help with?`, suggestions: STARTER_SUGGESTIONS };
   }
   return null;
 }
+
+// Used when the AI service can't answer at all (down, busy or misconfigured).
+// Still a reply from Tomo, not an error, so every message gets an answer.
+const BUSY = {
+  reply: "Sorry, I'm having trouble answering that right now. Please try again in a moment. Meanwhile, you can check your classes on My timetable and your belt on Grading.",
+  suggestions: STARTER_SUGGESTIONS,
+};
 
 // Used when the AI answers with nothing usable, so the student never sees an error for that.
 const FALLBACK = {
@@ -206,10 +220,6 @@ export async function ask(req, res, next) {
     const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
     if (!message) return res.status(400).json({ message: "Type a question first." });
     if (message.length > MAX_MESSAGE) return res.status(400).json({ message: `Please keep your question under ${MAX_MESSAGE} characters.` });
-    if (!aiConfigured()) {
-      console.error("Help chatbot: no AI key set. Add GROQ_API_KEY (or GEMINI_API_KEY and GEMINI_MODEL) to backend/.env");
-      return res.status(503).json({ message: UNAVAILABLE });
-    }
 
     res.set("Cache-Control", "no-store");
 
@@ -217,26 +227,35 @@ export async function ask(req, res, next) {
     const quick = quickReply(message, await Chat.getFirstName(req.user.id).catch(() => ""));
     if (quick) return res.json(quick);
 
+    if (!aiConfigured()) {
+      console.error("Help chatbot: no AI key set. Add GROQ_API_KEY (or GEMINI_API_KEY and GEMINI_MODEL) to backend/.env");
+      return res.json(BUSY);
+    }
+
     const facts = await studentFacts(req.user.id);
     const request = {
       systemInstruction: systemInstruction(facts),
       history: [...cleanHistory(req.body.history), { role: "user", text: message }],
     };
 
-    // Ask the AI; if it comes back empty (or with only suggestions), ask once
-    // more, then fall back to a friendly reply. Only a real outage (network,
-    // key, limit) shows "unavailable".
+    // Ask the AI. If the answer is empty, or the AI service has a passing
+    // problem, ask once more. Whatever happens, Tomo replies: a friendly
+    // fallback is sent instead of an error, and the real reason goes to the log.
+    let lastError = null;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
         const { reply: answer, suggestions } = splitSuggestions(await askAI(request));
         const reply = cleanReply(answer).trim();
         if (reply) return res.json({ reply, suggestions });
         console.error(`Help chatbot (${aiProvider()}): answer had no text (attempt ${attempt})`);
+        lastError = null;
       } catch (err) {
-        console.error(`Help chatbot (${aiProvider()}):`, err.message);
-        if (!err.emptyReply) return res.status(503).json({ message: UNAVAILABLE });
+        console.error(`Help chatbot (${aiProvider()}) attempt ${attempt}:`, err.message);
+        lastError = err.emptyReply ? null : err;
+        // A wrong key or model won't fix itself, so don't try again.
+        if ([401, 403, 404].includes(err.status)) break;
       }
     }
-    return res.json(FALLBACK);
+    return res.json(lastError ? BUSY : FALLBACK);
   } catch (err) { next(err); }
 }
