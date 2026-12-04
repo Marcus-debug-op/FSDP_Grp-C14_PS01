@@ -52,6 +52,7 @@ import ClassRoster from "./pages/instructor/ClassRoster.jsx";
 import StudentProgress from "./pages/instructor/StudentProgress.jsx";
 import InstructorStudents from "./pages/instructor/InstructorStudents.jsx";
 import GradingAssessment from "./pages/instructor/GradingAssessment.jsx";
+import InstructorGradingPanel from "./pages/instructor/InstructorGradingPanel.jsx";
 import InstructorCalendar from "./pages/instructor/InstructorCalendar.jsx";
 import InstructorGrading from "./pages/instructor/InstructorGrading.jsx";
 import InstructorAnalytics from "./pages/instructor/InstructorAnalytics.jsx";
@@ -131,6 +132,7 @@ export default function App() {
           <Route path="/instructor/grading" element={<ProtectedRoute role="instructor"><InstructorGrading /></ProtectedRoute>} />
           <Route path="/instructor/gradings/:id" element={<ProtectedRoute role="instructor"><InstructorGradingSession /></ProtectedRoute>} />
           <Route path="/instructor/gradings/:id/assess" element={<ProtectedRoute role="instructor"><GradingAssessment /></ProtectedRoute>} />
+          <Route path="/instructor/gradings/:id/panel" element={<ProtectedRoute role="instructor"><InstructorGradingPanel /></ProtectedRoute>} />
           {/* Any unknown address falls back to the homepage */}
           <Route path="*" element={<NotFound />} />
         </Routes>

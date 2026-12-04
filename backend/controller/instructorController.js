@@ -6,6 +6,8 @@ import { notify } from "../model/notificationModel.js";
 import { sendOfferDeclinedNotice } from "../model/lessonOfferModel.js";
 import { longDate, clock } from "../utils/notices.js";
 import { listClosures } from "../model/closureModel.js";
+import { findSession as findGradingSession, listPanelCandidates } from "../model/adminGradingModel.js";
+import { toCandidate, candidateCounts } from "../utils/gradingPanel.js";
 
 const ATTENDANCE_STATUSES = ["present", "absent"];
 
@@ -379,6 +381,8 @@ export async function getGradingReadiness(req, res, next) {
   }
 }
 
+const onPanel = (grading, userId) => (grading.panel_ids || [grading.examiner_id]).includes(userId);
+
 function publicGrading(row) {
   return {
     id: row.id,
@@ -390,6 +394,8 @@ function publicGrading(row) {
     isUpcoming: row.is_upcoming,
     // FSDP-18: true when the admin picked this instructor as the examiner.
     isExaminer: Boolean(row.is_examiner),
+    isChief: row.is_chief === undefined ? undefined : Boolean(row.is_chief),
+    isPrivate: Boolean(row.is_private),
   };
 }
 
@@ -444,7 +450,7 @@ export async function getGradingApplicants(req, res, next) {
     // FSDP-18: the examiner sees every applicant in the grading, with their
     // stats, so they know who they're grading. They can still only approve
     // their own students; everyone else is approved by their own instructor.
-    if (grading.examiner_id === req.user.id) {
+    if (onPanel(grading, req.user.id)) {
       const [rows, myRows] = await Promise.all([
         Instructor.listCandidates(grading.id, { approvedOnly: false }),
         Instructor.listGradingProgress(req.user.id),
@@ -461,7 +467,11 @@ export async function getGradingApplicants(req, res, next) {
           ? { by: row.approved_by, byYou: row.approved_by_id === req.user.id, on: row.approved_on }
           : null,
       }));
-      return res.json({ grading: { ...publicGrading(grading), isExaminer: true }, isExaminer: true, applicants });
+      return res.json({
+        grading: { ...publicGrading(grading), isExaminer: true, isChief: grading.examiner_id === req.user.id },
+        isExaminer: true,
+        applicants,
+      });
     }
 
     const applicants = (await loadApplicants(req.user.id, grading.id)).map((a) => ({ ...a, isMine: true }));
@@ -825,8 +835,8 @@ async function findExaminedGrading(req, res) {
     res.status(404).json({ message: "Grading not found." });
     return null;
   }
-  if (grading.examiner_id !== req.user.id) {
-    res.status(403).json({ message: "Only the examiner the admin chose for this grading can assess it." });
+  if (!onPanel(grading, req.user.id)) {
+    res.status(403).json({ message: "Only the grading's panel, chosen by the admin, can see or assess it." });
     return null;
   }
   return grading;
@@ -841,7 +851,7 @@ export async function getAssessments(req, res, next) {
     if (!grading) return;
     const rows = await Instructor.listCandidates(grading.id);
     res.json({
-      grading: { ...publicGrading(grading), isExaminer: true },
+      grading: { ...publicGrading(grading), isExaminer: true, isChief: grading.examiner_id === req.user.id },
       canAssess: canAssess(grading),
       testMode: gradingTestMode() && !grading.has_started,
       candidates: rows.map(publicCandidate),
@@ -963,6 +973,24 @@ export async function saveAssessmentSheet(req, res, next) {
     const updated = await saveAndList(res, grading, req.user.id, items);
     if (!updated) return;
     res.json({ candidates: updated.map(publicCandidate) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getGradingPanel(req, res, next) {
+  try {
+    const grading = await findExaminedGrading(req, res);
+    if (!grading) return;
+    const session = await findGradingSession(grading.id);
+    const candidates = (await listPanelCandidates(grading.id)).map((row) => toCandidate(row, session));
+    res.json({
+      session,
+      isChief: grading.examiner_id === req.user.id,
+      canAssess: canAssess(grading),
+      candidates,
+      counts: candidateCounts(candidates),
+    });
   } catch (err) {
     next(err);
   }

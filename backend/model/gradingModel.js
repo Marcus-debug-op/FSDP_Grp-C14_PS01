@@ -118,6 +118,7 @@ export async function findNextGradingSession(userId) {
      LEFT JOIN belt_ranks maxb ON maxb.id = gs.max_target_belt_id
      WHERE gs.status = 'scheduled'
        AND gs.grading_date >= ${SGT_TODAY}
+       AND (gs.private_student_id IS NULL OR gs.private_student_id = $1)
        AND (
          (minb.id IS NULL AND maxb.id IS NULL)
          OR EXISTS (
@@ -133,6 +134,7 @@ export async function findNextGradingSession(userId) {
                 WHERE ga.grading_session_id = gs.id AND ga.student_id = $1
                   AND ga.status NOT IN ('withdrawn', 'rejected')
               ) DESC,
+              (gs.private_student_id IS NOT NULL) DESC,
               (gs.registration_closes_on >= ${SGT_TODAY}) DESC,
               gs.grading_date, gs.start_time
      LIMIT 1`,

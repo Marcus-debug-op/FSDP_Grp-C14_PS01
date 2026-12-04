@@ -305,3 +305,60 @@ export function gradingResultReleased(r) {
     },
   });
 }
+
+function gradingWhen(session) {
+  return `${longDate(session.gradingDate)} at ${clock(session.startTime)}, ${session.centre.name}`;
+}
+
+export function gradingPanelChanged(instructorId, session, change) {
+  const when = gradingWhen(session);
+  const kind = session.privateStudent ? `private grading for ${session.privateStudent.name}` : "grading";
+  const lines = {
+    chief: `You're the chief examiner for the ${kind} on ${when}.`,
+    member: `You're on the panel for the ${kind} on ${when}.`,
+    removed: `You're no longer on the panel for the ${kind} on ${when}.`,
+  };
+  const line = lines[change];
+  const others = [session.examiner, ...(session.panel || [])].filter((p) => p && p.id !== instructorId).map((p) => p.name);
+  const paragraphs = [line];
+  if (change !== "removed" && others.length > 0) paragraphs.push(`Also on the panel: ${others.join(", ")}.`);
+  if (change !== "removed") {
+    paragraphs.push("You can see every candidate on the panel overview, and assess them on the day.");
+  }
+  return notify({
+    userId: instructorId,
+    type: "grading_update",
+    title: change === "removed" ? `Off the panel: ${longDate(session.gradingDate)}` : `Grading panel: ${longDate(session.gradingDate)}`,
+    body: line,
+    dedupeKey: `grading-panel:${session.id}:${instructorId}:${change}:${Date.now()}`,
+    email: {
+      subject: change === "removed"
+        ? `You're off the grading panel on ${longDate(session.gradingDate)}`
+        : `You're on the grading panel on ${longDate(session.gradingDate)}`,
+      paragraphs,
+      button: change === "removed"
+        ? { label: "View my calendar", path: "/instructor/calendar" }
+        : { label: "Open panel overview", path: `/instructor/gradings/${session.id}/panel` },
+    },
+  });
+}
+
+export function privateGradingScheduled(studentId, session, beltName) {
+  const when = gradingWhen(session);
+  const line = `A private grading for ${beltName} has been set up for you on ${when}.`;
+  const paragraphs = [line];
+  if (session.privateNote) paragraphs.push(sentence(session.privateNote));
+  paragraphs.push("To take part, apply and pay the grading fee from your Grading page before the grading day.");
+  return notify({
+    userId: studentId,
+    type: "grading_update",
+    title: `Private grading: ${longDate(session.gradingDate)}`,
+    body: `${line} Apply and pay the fee from your Grading page.`,
+    dedupeKey: `private-grading:${session.id}`,
+    email: {
+      subject: `Your private grading on ${longDate(session.gradingDate)}`,
+      paragraphs,
+      button: { label: "Go to my Grading page", path: "/grading" },
+    },
+  });
+}
