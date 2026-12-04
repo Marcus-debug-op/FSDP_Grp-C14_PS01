@@ -326,6 +326,10 @@ export function gradingEligible(studentId, { belt, grading, fee }) {
       subject: `You're ready for your ${belt.name} grading`,
       paragraphs: [ready, when, ...feeLine],
       button: { label: "Go to Grading", path: "/grading" },
+    },
+  });
+}
+
 function gradingWhen(session) {
   return `${longDate(session.gradingDate)} at ${clock(session.startTime)}, ${session.centre.name}`;
 }
