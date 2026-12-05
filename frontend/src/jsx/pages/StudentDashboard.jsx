@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext.jsx";
 import { useMembershipAccess } from "../context/MembershipAccessContext.jsx";
 import { getDashboard, getNotices } from "../../js/services/studentService.js";
 import { getEligibility } from "../../js/services/gradingService.js";
+import { downloadReceipt } from "../../js/services/paymentService.js";
 import ScrollReveal from "../components/ScrollReveal.jsx";
 import CancelBooking from "../components/student/CancelBooking.jsx";
 import EmailVerifyBanner from "../components/EmailVerifyBanner.jsx";
@@ -202,6 +203,8 @@ function GlanceSection({ nextClass, attendance, membership, credits, noticeHours
       value: plural(credits, "credit"),
       sub: "1 credit per group lesson.",
       tag: credits <= 1 ? (credits === 0 ? "No credits left" : "Running low") : null,
+      // FSDP-117: every top-up, booking and refund.
+      extra: <Link to="/credits" className="dash-link">Credit history</Link>,
       link: { to: "/payments", label: "Top up credits" },
     },
   ];
@@ -307,6 +310,22 @@ function UpdatesRow({ notices, unread }) {
 }
 
 function PaymentsSection({ payments }) {
+  // FSDP-109: which receipt is downloading, and any error from it.
+  const [busyId, setBusyId] = useState(null);
+  const [receiptError, setReceiptError] = useState("");
+
+  async function getReceipt(p) {
+    setReceiptError("");
+    setBusyId(p.id);
+    try {
+      await downloadReceipt(p.id, p.receiptNumber);
+    } catch (err) {
+      setReceiptError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <section className="section section-alt" id="payments" aria-labelledby="pay-title">
       <div className="container">
@@ -335,7 +354,20 @@ function PaymentsSection({ payments }) {
                         {PURPOSE[p.purpose] || "Payment"}
                         <span className="dash-amount">{fmtMoney(p.amountCents, p.currency)}</span>
                       </td>
-                      <td className={`dash-status dash-status-${s.tone}`}>{s.label}</td>
+                      <td className={`dash-status dash-status-${s.tone}`}>
+                        {s.label}
+                        {p.receiptNumber && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-small dash-receipt"
+                            onClick={() => getReceipt(p)}
+                            disabled={busyId === p.id}
+                            aria-label={`Download receipt for ${PURPOSE[p.purpose] || "payment"} on ${fmtDate(p.date)}`}
+                          >
+                            {busyId === p.id ? "Preparing..." : "Download receipt"}
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -343,6 +375,7 @@ function PaymentsSection({ payments }) {
             </table>
           )}
         </ScrollReveal>
+        {receiptError && <p className="notice dash-receipt-error" role="alert">{receiptError}</p>}
       </div>
     </section>
   );

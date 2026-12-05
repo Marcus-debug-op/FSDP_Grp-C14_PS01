@@ -59,6 +59,8 @@ Payments are in Stripe test mode. Use card `4242 4242 4242 4242` with any future
 - Membership runs until 31 December of the year you join; new members start with a beginner belt
 - Dashboard, inbox (`/inbox`) for notices, belt progress, personal settings
 - Book and cancel lessons, weekly timetable and lesson history, private lesson requests
+- Credit history (`/credits`): every top-up, booking, refund and dojo adjustment with the balance after it, filtered by month
+- Download a PDF receipt for any successful payment from the dashboard's payment history
 - Check in to class by scanning the instructor's QR code (`/check-in`)
 - Grading eligibility and grading applications
 

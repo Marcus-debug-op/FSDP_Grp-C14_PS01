@@ -48,6 +48,10 @@
 .dash-status-alert { color: var(--accent-text); }
 .dash-status-muted { color: var(--muted); }
 .dash-empty-row { margin: 1rem 0; color: var(--muted); }
+/* FSDP-109: the receipt button under a paid payment's status */
+.dash-receipt { display: block; margin: 0.6rem 0 0 auto; }
+.dash-receipt:disabled { opacity: 0.6; cursor: wait; }
+.dash-receipt-error { margin: 1rem 0 0; }
 
 /* ---------- Smaller screens ---------- */
 @media (max-width: 1000px) {
@@ -60,6 +64,7 @@
   .dash-glance .step:first-child { padding-top: 0; }
   .dash-box { padding: 0.25rem 1.2rem; }
   .dash-table td:first-child { width: 6.5rem; }
+  .dash-receipt { padding: 0.45rem 0.7rem; letter-spacing: 0.08em; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dash-link::after, .dash-box { transition: none !important; }

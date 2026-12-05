@@ -2,7 +2,7 @@
 // it needs the raw request body, so server.js mounts it before express.json().
 import { Router } from "express";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
-import { getOptions, getRenewal, createCheckout, getSessionStatus } from "../controller/paymentController.js";
+import { getOptions, getRenewal, createCheckout, getSessionStatus, getReceipt } from "../controller/paymentController.js";
 
 const router = Router();
 
@@ -12,5 +12,6 @@ router.get("/options", getOptions);
 router.get("/renewal", getRenewal);          // FSDP-85
 router.post("/checkout", createCheckout);
 router.get("/session/:sessionId", getSessionStatus);
+router.get("/:paymentId/receipt", getReceipt);   // FSDP-109
 
 export default router;

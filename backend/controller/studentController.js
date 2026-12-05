@@ -1,7 +1,9 @@
 // CONTROLLER: builds the student dashboard from the model's queries.
 import * as Student from "../model/studentModel.js";
+import * as CreditHistory from "../model/creditHistoryModel.js";
 import { CANCEL_NOTICE_HOURS } from "../model/lessonModel.js";
 import { settlePendingPayments } from "./paymentController.js";
+import { receiptNumber } from "../model/paymentModel.js";
 
 // GET /api/student/dashboard  (students only)
 export async function getDashboard(req, res, next) {
@@ -98,7 +100,68 @@ export async function getDashboard(req, res, next) {
         currency: p.currency,
         status: p.status,
         date: p.paid_on,
+        // FSDP-109: only successful payments have a receipt.
+        receiptNumber: p.status === "succeeded" ? receiptNumber(p.id, p.paid_on) : null,
       })),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// What each ledger row was for, in words the page can show (FSDP-117).
+function changeType(row) {
+  if (row.reason === "booking") return row.is_private_lesson ? "private_booking" : "booking";
+  if (row.reason === "booking_refund") {
+    if (row.is_private_lesson) return "private_refund";
+    return row.dojo_cancelled ? "dojo_cancelled" : "cancelled";
+  }
+  return row.reason; // topup, membership_grant, adjustment
+}
+
+// GET /api/student/credits?month=YYYY-MM   (FSDP-117, month is optional)
+export async function getCreditHistory(req, res, next) {
+  try {
+    const month = req.query.month || undefined;
+    if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      return res.status(400).json({ message: "That month isn't valid. Please pick one from the list." });
+    }
+
+    const studentId = req.user.id;
+    const [balance, months, rows] = await Promise.all([
+      Student.getCreditBalance(studentId),
+      CreditHistory.listMonths(studentId),
+      CreditHistory.listChanges(studentId, month),
+    ]);
+
+    const changes = rows.map((r) => {
+      const lessonDate = r.lesson_date || r.private_lesson_date;
+      return {
+        id: r.id,
+        date: r.date,
+        time: r.time,
+        change: r.change,
+        balanceAfter: r.balance_after,
+        type: changeType(r),
+        lesson: r.lesson_title || lessonDate ? { title: r.lesson_title, date: lessonDate } : null,
+        // Only a dojo adjustment shows its note: the other notes repeat the lesson details.
+        note: r.reason === "adjustment" ? r.note : null,
+        creditNotReturned: r.credit_not_returned,
+        cancelledOn: r.cancelled_on,
+      };
+    });
+
+    res.set("Cache-Control", "private, no-store");
+    res.json({
+      balance,
+      month: month || null,
+      months,
+      cancelNoticeHours: CANCEL_NOTICE_HOURS,
+      summary: {
+        added: changes.reduce((sum, c) => sum + Math.max(0, c.change), 0),
+        used: changes.reduce((sum, c) => sum + Math.max(0, -c.change), 0),
+      },
+      changes,
     });
   } catch (err) {
     next(err);

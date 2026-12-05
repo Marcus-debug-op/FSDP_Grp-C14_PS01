@@ -43,6 +43,7 @@ import AdminGradingApplications from "./pages/admin/AdminGradingApplications.jsx
 import BeltProgress from "./pages/student/BeltProgress.jsx";
 import BookLessons from "./pages/student/BookLessons.jsx";
 import MyTimetable from "./pages/student/MyTimetable.jsx";
+import CreditHistory from "./pages/student/CreditHistory.jsx";
 import Grading from "./pages/student/Grading.jsx";
 import GradingResults from "./pages/student/GradingResults.jsx";
 import StudentProfile from "./pages/student/StudentProfile.jsx";
@@ -100,6 +101,8 @@ export default function App() {
           <Route path="/lessons" element={<ProtectedRoute><BookLessons /></ProtectedRoute>} />
           {/* Weekly timetable and past lessons. FSDP-41, FSDP-59 */}
           <Route path="/timetable" element={<ProtectedRoute role="student"><MyTimetable /></ProtectedRoute>} />
+          {/* FSDP-117: stays viewable if membership lapses, so no activeMembership here */}
+          <Route path="/credits" element={<ProtectedRoute role="student"><CreditHistory /></ProtectedRoute>} />
           {/* Student pages not built yet: placeholders until the real pages are ready */}
           <Route path="/check-in" element={<ProtectedRoute activeMembership role="student"><CheckIn /></ProtectedRoute>} />
           {/* Personal settings is built: contact details editable, belt and membership view-only. FSDP-42 */}

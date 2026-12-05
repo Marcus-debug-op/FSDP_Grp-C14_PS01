@@ -2,7 +2,7 @@
 import { Router } from "express";
 import { requireAuth, requireRole } from "../middleware/authMiddleware.js";
 import { listLessons, bookLesson, cancelLesson, joinWaitlist, leaveWaitlist } from "../controller/lessonController.js";
-import { getDashboard, getProfile } from "../controller/studentController.js";
+import { getDashboard, getProfile, getCreditHistory } from "../controller/studentController.js";
 import { getApplicationStatus } from "../controller/studentApplicationStatusController.js";
 import { getSettings, updateSettings } from "../controller/settingsController.js";
 import { photoStatus, resubmitPhoto } from "../controller/photoResubmissionController.js";
@@ -64,6 +64,7 @@ router.post("/lessons/:sessionId/waitlist/leave", leaveWaitlist); // FSDP-105
 
 router.get("/timetable", getTimetable);                 // FSDP-41
 router.get("/history", getHistory);                     // FSDP-59
+router.get("/credits", getCreditHistory);               // FSDP-117
 
 router.get("/private-lessons", listPrivateLessons);     // FSDP-54
 router.post("/private-lessons", requestPrivateLesson);

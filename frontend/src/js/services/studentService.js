@@ -24,6 +24,12 @@ async function request(path) {
 // Everything the student dashboard shows, in one call.
 export const getDashboard = () => request("/api/student/dashboard");
 
+// FSDP-117: every change to the student's lesson credits, newest first.
+// month is "YYYY-MM", or empty for all months.
+// { balance, month, months, summary: { added, used }, changes: [...] }
+export const getCreditHistory = (month = "") =>
+  request(`/api/student/credits${month ? `?month=${encodeURIComponent(month)}` : ""}`);
+
 // Student personal data: protected, no hardcoded values.
 export const getProfile = () => request("/api/student/profile");
 

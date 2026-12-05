@@ -190,6 +190,46 @@ export async function findPendingForStudent(studentId, limit = 10) {
   return result.rows;
 }
 
+// ---------- Receipts (FSDP-109) ----------
+
+// The number printed on a payment's receipt, e.g. "SKR-2026-000042".
+// Made from the payment's own id, so it never changes and no two are the same.
+// paidOn is the "YYYY-MM-DD" date shown in the payment history.
+export function receiptNumber(paymentId, paidOn) {
+  return `SKR-${String(paidOn).slice(0, 4)}-${String(paymentId).padStart(6, "0")}`;
+}
+
+// One of the student's own payments, with what it bought, for its receipt.
+// Returns undefined if it isn't theirs. What was bought is found from the row
+// the payment created: a membership, a credit top-up or a grading application.
+export async function findReceipt(studentId, paymentId) {
+  const result = await pool.query(
+    `SELECT p.id, p.purpose, p.amount_cents, p.currency, p.status,
+            to_char(p.created_at AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS paid_on,
+            u.full_name, u.email,
+            COALESCE(mp.name, rp.name) AS plan_name,
+            to_char(m.start_date, 'YYYY-MM-DD') AS membership_start,
+            to_char(m.end_date, 'YYYY-MM-DD') AS membership_end,
+            ct.change AS credits,
+            br.name AS grading_belt,
+            to_char(gs.grading_date, 'YYYY-MM-DD') AS grading_date
+     FROM payments p
+     JOIN users u ON u.id = p.student_id
+     LEFT JOIN memberships m ON m.payment_id = p.id
+     LEFT JOIN membership_plans mp ON mp.id = m.plan_id
+     LEFT JOIN membership_applications ma ON ma.registration_payment_id = p.id
+     LEFT JOIN membership_plans rp ON rp.id = ma.plan_id
+     LEFT JOIN credit_transactions ct ON ct.payment_id = p.id AND ct.reason = 'topup'
+     LEFT JOIN grading_applications ga ON ga.payment_id = p.id
+     LEFT JOIN grading_sessions gs ON gs.id = ga.grading_session_id
+     LEFT JOIN belt_ranks br ON br.id = ga.target_belt_id
+     WHERE p.id = $1 AND p.student_id = $2
+     LIMIT 1`,
+    [paymentId, studentId]
+  );
+  return result.rows[0];
+}
+
 // A card was declined. The student may still retry and succeed in the same
 // checkout, in which case markSucceeded overwrites this.
 export async function markFailed(paymentId, reason) {

@@ -11,6 +11,7 @@ import { activateApplicationAfterPayment } from "../model/registrationActivation
 import { isEmailVerified } from "./emailVerificationController.js";
 import * as Renewal from "../model/renewalModel.js";
 import { paymentReceived, longDate } from "../utils/notices.js";
+import { writeReceiptPdf } from "../utils/receiptPdf.js";
 
 // Registration only: record a Checkout that Stripe itself says is paid, in case
 // the webhook never arrived (e.g. the Stripe CLI listener was not running).
@@ -358,6 +359,33 @@ export async function getSessionStatus(req, res, next) {
       failureReason: payment.failure_reason,
       membership: membership && { startDate: membership.start_date, endDate: membership.end_date },
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// GET /api/payments/:paymentId/receipt   (FSDP-109: the "Download receipt" button)
+// Sends a PDF. Only the student's own successful payments have one.
+export async function getReceipt(req, res, next) {
+  try {
+    const paymentId = Number(req.params.paymentId);
+    if (!Number.isInteger(paymentId) || paymentId <= 0) {
+      return res.status(400).json({ message: "That payment couldn't be found." });
+    }
+
+    const receipt = await Payment.findReceipt(req.user.id, paymentId);
+    if (!receipt) return res.status(404).json({ message: "That payment couldn't be found." });
+    if (receipt.status !== "succeeded") {
+      return res.status(409).json({ message: "Receipts are only available for successful payments." });
+    }
+
+    receipt.number = Payment.receiptNumber(receipt.id, receipt.paid_on);
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="${receipt.number}.pdf"`,
+      "Cache-Control": "private, no-store",
+    });
+    writeReceiptPdf(receipt, res);
   } catch (err) {
     next(err);
   }
