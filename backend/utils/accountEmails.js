@@ -2,8 +2,9 @@
 // and account setup). These go straight to the email address and do NOT
 // create an inbox notice, because the person may not be able to sign in yet.
 import { sendEmail } from "./mailer.js";
-
-const FRONTEND_URL = () => (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+// Every link here is emailed, so it is opened from an inbox on some other device:
+// the deployed site, not the CORS origin.
+import { publicSiteUrl } from "./urls.js";
 
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -26,7 +27,7 @@ function buildEmail({ fullName, paragraphs, button }) {
 // press "Resend email" if this one doesn't arrive.
 export async function sendEmailConfirmation({ to, fullName, token }) {
   try {
-    const url = `${FRONTEND_URL()}/verify-email?token=${encodeURIComponent(token)}`;
+    const url = `${publicSiteUrl()}/verify-email?token=${encodeURIComponent(token)}`;
     const { text, html } = buildEmail({
       fullName,
       paragraphs: [
@@ -46,7 +47,7 @@ export async function sendEmailConfirmation({ to, fullName, token }) {
 // the account is saved, and the admin can resend the link.
 export async function sendAccountSetupEmail({ to, fullName, token }) {
   try {
-    const url = `${FRONTEND_URL()}/setup-account?token=${encodeURIComponent(token)}`;
+    const url = `${publicSiteUrl()}/setup-account?token=${encodeURIComponent(token)}`;
     const { text, html } = buildEmail({
       fullName,
       paragraphs: [
@@ -66,7 +67,7 @@ export async function sendAccountSetupEmail({ to, fullName, token }) {
 // whether or not this works, so a mail problem is only logged.
 export async function sendPasswordResetEmail({ to, fullName, token }) {
   try {
-    const url = `${FRONTEND_URL()}/reset-password?token=${encodeURIComponent(token)}`;
+    const url = `${publicSiteUrl()}/reset-password?token=${encodeURIComponent(token)}`;
     const { text, html } = buildEmail({
       fullName,
       paragraphs: [

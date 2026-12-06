@@ -1,0 +1,132 @@
+/* FSDP-116: belt and membership record (screen preview + A4 print). */
+
+/* ---------- Record page (screen) ---------- */
+.record-page { background: #f5f5f7; min-height: calc(100vh - 73px); padding: 2.5rem 0 4rem; }
+
+.record-toolbar {
+  width: min(210mm, calc(100% - 32px)); margin: 0 auto 1.5rem; padding: 1.25rem 1.5rem;
+  background: #fff; border: 1px solid #e4e4e8; border-radius: 14px;
+}
+.record-toolbar h1 { margin: 0.4rem 0 0.3rem; font-size: clamp(1.5rem, 3.4vw, 2rem); }
+.record-toolbar p { margin: 0; color: #5b5650; font-size: 0.95rem; }
+.record-back { font-size: 0.9rem; font-weight: 600; text-decoration: none; }
+.record-back:hover { text-decoration: underline; }
+
+.record-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.75rem 1.25rem; margin-top: 1rem; }
+.record-check { display: flex; align-items: center; gap: 0.5rem; font-size: 0.92rem; cursor: pointer; }
+.record-check input { width: 1.05rem; height: 1.05rem; accent-color: #a83f31; }
+
+.record-btn {
+  padding: 0.65rem 1.3rem; border: 0; border-radius: 10px; background: #a83f31; color: #fff;
+  font: inherit; font-size: 0.95rem; font-weight: 600; cursor: pointer;
+}
+.record-btn:hover:not(:disabled) { background: #8c3226; }
+.record-btn:disabled { opacity: 0.55; cursor: progress; }
+
+.record-alert, .record-loading { width: min(210mm, calc(100% - 32px)); margin: 0 auto; }
+.record-alert { padding: 0.9rem 1.1rem; border-radius: 14px; background: #fbeeeb; color: #a83f31; font-weight: 600; }
+.record-loading { color: #5b5650; }
+
+.record-preview { padding: 0 16px; }
+
+/* Buttons that open the record from Profile and My Belt */
+.record-link { display: inline-block; margin-top: 0; text-decoration: none; white-space: nowrap; }
+.prog-card.record-cta { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+.record-cta .prog-btn { margin-top: 0; align-self: center; }
+
+/* ---------- The A4 sheet ---------- */
+.record-sheet {
+  --ink: #1d1b18; --muted: #5b5650; --line: #e2dfdb; --red: #a83f31;
+  box-sizing: border-box; width: 210mm; max-width: 100%; min-height: 297mm; margin: 0 auto;
+  padding: 15mm 16mm 12mm; background: #fff; color: var(--ink);
+  border: 1px solid #e4e4e8; box-shadow: 0 12px 32px rgba(20, 20, 30, 0.08);
+  display: flex; flex-direction: column; gap: 6mm;
+  font-family: var(--font-body); font-size: 10.5pt; line-height: 1.45;
+}
+.record-sheet h2, .record-sheet h3 { font-family: var(--font-heading); font-weight: 400; }
+
+.record-head { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4mm; padding-bottom: 4.5mm; border-bottom: 2px solid var(--red); }
+.record-logo { width: 16mm; height: 16mm; border-radius: 50%; }
+.record-org { margin: 0; font-size: 8.5pt; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: var(--red); }
+.record-title { margin: 0.8mm 0 0; font-size: 17pt; line-height: 1.15; }
+.record-generated { margin: 0; text-align: right; }
+.record-generated dt, .record-box h3, .record-facts dt, .record-table th {
+  font-family: var(--font-body); font-size: 7.5pt; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted);
+}
+.record-generated dd { margin: 0.5mm 0 0; font-weight: 600; }
+
+.record-member { display: flex; align-items: center; gap: 6mm; }
+.record-photo {
+  flex: none; width: 27mm; height: 34mm; border: 1px solid var(--line); border-radius: 2mm; overflow: hidden;
+  background: #f4f3f1; display: grid; place-items: center; text-align: center; color: var(--muted); font-size: 8pt;
+}
+.record-photo img { width: 100%; height: 100%; object-fit: cover; }
+.record-name { margin: 0 0 2.5mm; font-family: var(--font-heading); font-size: 20pt; line-height: 1.15; }
+.record-facts { margin: 0; display: grid; gap: 1.2mm; }
+.record-facts div { display: grid; grid-template-columns: 24mm 1fr; align-items: baseline; }
+.record-facts dd { margin: 0; font-weight: 600; }
+
+.record-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; }
+.record-box { border: 1px solid var(--line); border-radius: 2.5mm; padding: 3.5mm 4.5mm; }
+.record-box h3 { margin: 0 0 1.5mm; }
+.record-box.is-expired { border-color: var(--red); background: #fbeeeb; }
+.record-big { display: flex; align-items: center; gap: 2.5mm; margin: 0; font-size: 13.5pt; font-weight: 600; line-height: 1.25; }
+.record-sub { margin: 1mm 0 0; color: var(--muted); }
+.record-status { margin: 1mm 0 0; font-weight: 700; }
+.record-status.is-active { color: #1f7a4a; }
+.record-status.is-expired { color: var(--red); }
+
+.record-swatch {
+  display: inline-block; flex: none; width: 3.4mm; height: 3.4mm; margin-right: 2mm; border-radius: 50%;
+  vertical-align: -0.4mm; box-shadow: inset 0 0 0 0.3mm rgba(0, 0, 0, 0.25);
+}
+.record-big .record-swatch { width: 4.2mm; height: 4.2mm; margin-right: 0; }
+
+.record-section h3 { margin: 0 0 2.5mm; padding-bottom: 1.5mm; border-bottom: 1px solid var(--line); font-size: 12.5pt; }
+.record-table { width: 100%; border-collapse: collapse; }
+.record-table th { text-align: left; padding: 0 2mm 1.5mm 0; }
+.record-table td { padding: 1.6mm 2mm 1.6mm 0; border-top: 1px solid #eeebe7; vertical-align: middle; }
+.record-table td:first-child { white-space: nowrap; width: 28mm; }
+.record-table td:nth-child(2) { width: 52mm; font-weight: 600; }
+.record-empty { margin: 0; padding: 3mm 4mm; border-radius: 2mm; background: #f4f3f1; font-weight: 600; }
+.record-note { margin: 2.5mm 0 0; color: var(--muted); font-size: 9.5pt; }
+.record-note strong { color: var(--ink); }
+.record-text { margin: 0; }
+
+/* margin-top: auto keeps this at the foot of the A4 page: .record-sheet is a flex column
+   with a min-height of one page, and this is now its last child. */
+.record-fineprint { margin: 0; margin-top: auto; text-align: center; color: var(--muted); font-size: 8pt; }
+
+/* More than 8 gradings: tighter rows and gaps so the QR box stays on page 1. */
+.record-sheet.is-compact { gap: 4mm; }
+.record-sheet.is-compact .record-photo { width: 23mm; height: 29mm; }
+.record-sheet.is-compact .record-table td { padding-top: 0.8mm; padding-bottom: 0.8mm; font-size: 9.5pt; line-height: 1.35; }
+
+/* Narrow screens: the preview reflows; the printed page is always A4. */
+@media screen and (max-width: 640px) {
+  .record-sheet { min-height: 0; padding: 6vw 5vw; gap: 5vw; }
+  .record-head { grid-template-columns: auto 1fr; }
+  .record-generated { grid-column: 1 / -1; text-align: left; }
+  .record-boxes { grid-template-columns: 1fr; }
+  .record-member { align-items: flex-start; gap: 4vw; }
+  .record-sheet .record-photo { width: 20mm; height: 25mm; }
+  .record-facts div { grid-template-columns: 1fr; }
+  .record-table td:nth-child(2) { width: auto; }
+}
+
+/* ---------- Print: only the portal copy, on one A4 page ---------- */
+@page { size: A4; margin: 12mm 14mm; }
+.record-print-root { display: none; }
+
+@media print {
+  html, body { background: #fff !important; }
+  body > *:not(.record-print-root) { display: none !important; }
+  .record-print-root { display: block; }
+  .record-print-root .record-sheet {
+    width: auto; max-width: none; min-height: 268mm; /* fills page 1 so the QR box sits at the bottom */
+    margin: 0; padding: 0; border: 0; box-shadow: none;
+  }
+  .record-sheet, .record-sheet * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .record-table thead { display: table-header-group; }
+  .record-table tr, .record-box, .record-member { break-inside: avoid; }
+}

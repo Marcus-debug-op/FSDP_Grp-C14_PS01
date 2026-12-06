@@ -6,8 +6,9 @@
 // the same webhook twice.
 import pool from "../db.js";
 import { sendEmail } from "../utils/mailer.js";
-
-const FRONTEND_URL = () => (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+// These links are opened from an inbox, on whatever device the person reads mail on,
+// so they need the deployed site rather than the CORS origin.
+import { publicSiteUrl, warnIfUnreachable } from "../utils/urls.js";
 
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -50,7 +51,8 @@ async function deliver(id, userId, { subject, paragraphs, button }) {
     const user = (await pool.query("SELECT email, full_name FROM users WHERE id = $1", [userId])).rows[0];
     if (!user) return;
     const firstName = user.full_name.split(" ")[0];
-    const link = button && { label: button.label, url: `${FRONTEND_URL()}${button.path}` };
+    const link = button && { label: button.label, url: `${publicSiteUrl()}${button.path}` };
+    if (link) warnIfUnreachable(link.url, `The "${link.label}" button in an email`);
 
     const text = [
       `Hi ${firstName},`,

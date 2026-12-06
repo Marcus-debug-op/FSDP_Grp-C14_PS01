@@ -57,6 +57,7 @@ import InstructorCalendar from "./pages/instructor/InstructorCalendar.jsx";
 import InstructorGrading from "./pages/instructor/InstructorGrading.jsx";
 import InstructorAnalytics from "./pages/instructor/InstructorAnalytics.jsx";
 import InstructorGradingSession from "./pages/instructor/InstructorGradingSession.jsx";
+import BeltRecord from "./pages/BeltRecord.jsx"; // FSDP-116
 
 // AuthProvider makes the signed-in user available to every page below it.
 export default function App() {
@@ -113,11 +114,14 @@ export default function App() {
           <Route path="/admin/closures" element={<ProtectedRoute role="admin"><AdminClosures /></ProtectedRoute>} />
           <Route path="/admin/attendance" element={<ProtectedRoute role="admin"><AdminAttendance /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute role="student"><StudentProfile /></ProtectedRoute>} />
+          {/* FSDP-116: no activeMembership, so expired members can still download their record */}
+          <Route path="/record" element={<ProtectedRoute role="student"><BeltRecord /></ProtectedRoute>} />
           <Route path="/admin/applications" element={<ProtectedRoute role="admin"><AdminMembershipApplications /></ProtectedRoute>} />
           <Route path="/admin/students" element={<ProtectedRoute role="admin"><AdminStudents /></ProtectedRoute>} />
           {/* Admin adds an existing member. FSDP-87 */}
           <Route path="/admin/students/new" element={<ProtectedRoute role="admin"><AdminAddMember /></ProtectedRoute>} />
           <Route path="/admin/students/:id" element={<ProtectedRoute role="admin"><AdminStudentProfile /></ProtectedRoute>} />
+          <Route path="/admin/students/:id/record" element={<ProtectedRoute role="admin"><BeltRecord /></ProtectedRoute>} />{/* FSDP-116 */}
           <Route path="/admin/private-lessons" element={<ProtectedRoute role="admin"><AdminPrivateLessons /></ProtectedRoute>} />
           <Route path="/admin/cover-requests" element={<ProtectedRoute role="admin"><AdminCoverRequests /></ProtectedRoute>} />
           <Route path="/admin/grading" element={<ProtectedRoute role="admin"><AdminGrading /></ProtectedRoute>} />
