@@ -536,3 +536,39 @@ button.calendar-day:hover { background: var(--surface); }
 .sheet-status { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
 .sheet-empty { text-align: center; color: var(--muted); }
 .sheet-submit { max-width: 46rem; }
+
+/* ---------- Instructor leave (Calendar) ---------- */
+.leave-panel { margin: 2rem 0 2.5rem; max-width: 52rem; }
+.leave-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; }
+.leave-head .calendar-list-title { margin: 0; }
+.leave-form { margin-top: 1rem; }
+.leave-dates { display: flex; flex-wrap: wrap; gap: 0.8rem 1.2rem; }
+.leave-dates input { min-width: 0; }
+.leave-reason { width: 100%; max-width: 30rem; padding: 0.6rem 0.8rem; font: inherit; border: 1px solid #8a847c; background: #fff; color: var(--text); }
+.leave-preview-row, .leave-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem 1rem; padding: 0.9rem 1.2rem; }
+.leave-preview-row + .leave-preview-row, .leave-row + .leave-row { border-top: 1px solid var(--line); }
+.leave-preview-note { font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.leave-preview-row.is-will_ask .leave-preview-note { color: var(--ok); }
+.leave-preview-row.is-too_late .leave-preview-note { color: var(--accent-text); }
+.leave-list { margin-top: 1rem; }
+.calendar-chip-leave { background: var(--text); color: #fff; }
+.leave-day-note { margin-bottom: 1rem; }
+/* Leave mode: the Take leave button sits under the calendar on the right, and
+   the days picked for leave are highlighted. */
+.calendar-foot { margin-top: 0.8rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; }
+.calendar-foot .calendar-hint { margin: 0; }
+.leave-bar { margin-left: auto; }
+.leave-subtitle { margin: 1.5rem 0 0; font-size: 1.2rem; }
+.calendar-day.is-leave-pick { background: var(--surface); box-shadow: inset 0 0 0 2px var(--text); }
+.calendar-day.is-past { opacity: 0.5; cursor: not-allowed; }
+
+/* ---------- Calendar tabs: Week view and Past lessons ---------- */
+/* The week shows one row, so its days get room for more lessons. */
+.calendar-grid-week .calendar-day { min-height: 10rem; }
+.past-lessons { margin-top: 1.5rem; }
+.past-row { position: relative; }
+/* Red marker for a lesson with students nobody marked, like the check-on rows. */
+.past-row.is-unmarked::before { content: ""; position: absolute; left: 0; top: 0.8rem; bottom: 0.8rem; width: 4px; background: var(--accent); }
+.past-marks { margin-top: 0.5rem; }
+.past-warning { display: block; margin: 0.5rem 0 0; }
+.past-row-end { display: flex; align-items: center; gap: 1rem; }
