@@ -150,7 +150,10 @@ export async function markPrivateLesson(lessonId, instructorId, status) {
   return { lesson };
 }
 
-// Gradings this instructor is examining between two dates.
+const ON_PANEL = `(gs.examiner_id = $1 OR EXISTS (
+  SELECT 1 FROM grading_panel_members gpm WHERE gpm.grading_session_id = gs.id AND gpm.instructor_id = $1))`;
+
+// Gradings this instructor is examining or on the panel for, between two dates.
 export async function listGradingsBetween(instructorId, from, to) {
   const result = await pool.query(
     `SELECT gs.id, ce.name AS centre,
@@ -158,7 +161,7 @@ export async function listGradingsBetween(instructorId, from, to) {
             to_char(gs.start_time, 'HH24:MI') AS start_time
      FROM grading_sessions gs
      JOIN centres ce ON ce.id = gs.centre_id
-     WHERE gs.examiner_id = $1
+     WHERE ${ON_PANEL}
        AND gs.grading_date BETWEEN $2::date AND $3::date
        AND gs.status <> 'cancelled'
      ORDER BY gs.grading_date, gs.start_time`,
@@ -310,7 +313,9 @@ export async function listUpcomingGradings(instructorId) {
                AND ga.instructor_approved_at IS NULL
                AND ga.student_id IN (SELECT student_id FROM my_students)) AS my_awaiting,
             -- FSDP-18: the admin picked this instructor as the grading's examiner.
-            (gs.examiner_id = $1) AS is_examiner,
+            ${ON_PANEL} AS is_examiner,
+            (gs.examiner_id = $1) AS is_chief,
+            (gs.private_student_id IS NOT NULL) AS is_private,
             -- Everyone in the grading, not just this instructor's students (shown to the examiner).
             (SELECT COUNT(*)::int FROM grading_applications ga
              WHERE ga.grading_session_id = gs.id AND ${LIVE_APPLICATION}) AS all_applicants,
@@ -323,7 +328,7 @@ export async function listUpcomingGradings(instructorId) {
      WHERE gs.status <> 'cancelled'
        AND (gs.grading_date >= ${TODAY}
             -- The examiner keeps a grading for ${EXAMINER_DAYS_AFTER} days after it, to finish assessing.
-            OR (gs.examiner_id = $1 AND gs.grading_date >= ${TODAY} - ${EXAMINER_DAYS_AFTER}))
+            OR (${ON_PANEL} AND gs.grading_date >= ${TODAY} - ${EXAMINER_DAYS_AFTER}))
      ORDER BY gs.grading_date, gs.start_time`,
     [instructorId]
   );
@@ -340,6 +345,9 @@ export async function findGrading(gradingId) {
             gs.registration_closes_on >= ${TODAY} AS registration_open,
             (gs.status = 'scheduled' AND gs.grading_date >= ${TODAY}) AS is_upcoming,
             gs.examiner_id,
+            ARRAY(SELECT gs.examiner_id WHERE gs.examiner_id IS NOT NULL
+                  UNION SELECT gpm.instructor_id FROM grading_panel_members gpm WHERE gpm.grading_session_id = gs.id) AS panel_ids,
+            (gs.private_student_id IS NOT NULL) AS is_private,
             (gs.grading_date <= ${TODAY}) AS has_started
      FROM grading_sessions gs
      JOIN centres ce ON ce.id = gs.centre_id
@@ -1076,7 +1084,8 @@ export async function getAnalyticsExtras(instructorId) {
     pool.query(
       `WITH ${RECENT_ROSTER}
        SELECT COUNT(*) FILTER (WHERE status IN ('present', 'late'))::int AS attended,
-              COUNT(*) FILTER (WHERE status IN ('present', 'late') AND method = 'qr')::int AS by_qr
+              -- Students who checked themselves in: scanned the QR or typed the code (FSDP-113)
+              COUNT(*) FILTER (WHERE status IN ('present', 'late') AND method IN ('qr', 'code'))::int AS by_qr
        FROM roster`,
       [instructorId]
     ),

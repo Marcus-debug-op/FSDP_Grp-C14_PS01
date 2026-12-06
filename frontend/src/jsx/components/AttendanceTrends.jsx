@@ -90,7 +90,7 @@ export default function AttendanceTrends() {
           warn={stats.droppingOff > 0}
         />
         <StatCard
-          label="Checked in by QR"
+          label="Checked in by QR or code"
           value={stats.qrRate === null ? "–" : `${stats.qrRate}%`}
           sub={`${stats.byQr} of ${count(stats.attended, "student")} who came`}
         />

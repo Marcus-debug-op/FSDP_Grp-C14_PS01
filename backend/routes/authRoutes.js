@@ -5,6 +5,7 @@ import { requireAuth } from "../middleware/authMiddleware.js";
 import { signup, login, me, myProfilePhoto, checkEmail } from "../controller/authController.js";
 import { forgotPassword, checkResetToken, resetPassword } from "../controller/passwordResetController.js";
 import { verifyEmail, resendVerification } from "../controller/emailVerificationController.js";
+import { checkSetupToken, setupAccount } from "../controller/accountSetupController.js";
 
 const router = Router();
 
@@ -33,6 +34,9 @@ router.post("/reset-password", authLimiter, resetPassword);
 // Confirm email after sign-up (FSDP-89). Resend reuses the stricter limit above.
 router.post("/verify-email", authLimiter, verifyEmail);
 router.post("/verify-email/resend", resetRequestLimiter, requireAuth, resendVerification);
+// Existing member sets their password from the admin's email (FSDP-88).
+router.post("/setup-account/check", authLimiter, checkSetupToken);
+router.post("/setup-account", authLimiter, setupAccount);
 router.get("/me", requireAuth, me);
 router.get("/profile-photo", requireAuth, myProfilePhoto);
 

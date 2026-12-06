@@ -145,7 +145,12 @@ export default function ClassRoster() {
                   <li className="roster-row" key={student.studentId}>
                     <div>
                       <strong>{student.fullName}</strong>
-                      <span className="roster-belt">{student.belt || "No belt recorded"}</span>
+                      <span className="roster-belt">
+                        {student.belt || "No belt recorded"}
+                        {/* How the student checked themselves in (FSDP-113) */}
+                        {student.method === "qr" && " · Checked in by QR"}
+                        {student.method === "code" && " · Checked in by code"}
+                      </span>
                     </div>
                     <div className="roster-options" role="group" aria-label={`Attendance for ${student.fullName}`}>
                       {STATUSES.map((option) => (

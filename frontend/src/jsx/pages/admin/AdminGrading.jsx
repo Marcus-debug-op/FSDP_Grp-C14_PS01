@@ -5,17 +5,22 @@ import {
   getBelts,
   getCentres,
   getGradingSessions,
-  getInstructors,
 } from "../../../js/services/adminService.js";
 import { addDays, formatShortDate, formatTime, todayString } from "../../../js/utils/formatters.js";
 import PageHeader from "../../components/admin/PageHeader.jsx";
 import BeltOptions from "../../components/admin/BeltOptions.jsx";
+import PanelPicker from "../../components/admin/PanelPicker.jsx";
+import DateInput from "../../components/admin/DateInput.jsx";
+import PrivateGradingForm from "../../components/admin/PrivateGradingForm.jsx";
+import PrivateGradingRequests from "../../components/admin/PrivateGradingRequests.jsx"; // FSDP-104
+import { getPrivateGradingRequests } from "../../../js/services/gradingService.js"; // FSDP-104
 import "../../../css/auth.css";
 import "../../../css/admin.css";
 
 const VIEWS = [
   { key: "upcoming", label: "Upcoming" },
   { key: "past", label: "Past" },
+  { key: "requests", label: "Private Requests" }, // FSDP-104
 ];
 
 function beltRange(session) {
@@ -38,7 +43,7 @@ function defaultCloseDate(gradingDate) {
   return twoWeeksBefore < today ? today : twoWeeksBefore;
 }
 
-function GradingForm({ centres, belts, instructors, onSaved, onCancel }) {
+function GradingForm({ centres, belts, onSaved, onCancel }) {
   const today = todayString();
   const [centreId, setCentreId] = useState("");
   const [gradingDate, setGradingDate] = useState("");
@@ -47,7 +52,7 @@ function GradingForm({ centres, belts, instructors, onSaved, onCancel }) {
   const [closesTouched, setClosesTouched] = useState(false);
   const [minBeltId, setMinBeltId] = useState("");
   const [maxBeltId, setMaxBeltId] = useState("");
-  const [examinerId, setExaminerId] = useState("");
+  const [panel, setPanel] = useState({ examinerId: "", panelIds: [] });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const headingRef = useRef(null);
@@ -73,7 +78,8 @@ function GradingForm({ centres, belts, instructors, onSaved, onCancel }) {
         registrationClosesOn: closesOn,
         minBeltId: Number(minBeltId),
         maxBeltId: Number(maxBeltId),
-        examinerId: examinerId ? Number(examinerId) : null,
+        examinerId: panel.examinerId ? Number(panel.examinerId) : null,
+        panelIds: panel.panelIds,
       });
       onSaved(session);
     } catch (err) {
@@ -99,7 +105,7 @@ function GradingForm({ centres, belts, instructors, onSaved, onCancel }) {
         <div className="lesson-row">
           <label>
             Grading date
-            <input type="date" value={gradingDate} min={today} onChange={(e) => changeDate(e.target.value)} required />
+            <DateInput value={gradingDate} min={today} onChange={changeDate} required />
           </label>
           <label>
             Start time
@@ -107,14 +113,13 @@ function GradingForm({ centres, belts, instructors, onSaved, onCancel }) {
           </label>
           <label>
             Applications close
-            <input
-              type="date"
+            <DateInput
               value={closesOn}
               min={today}
               max={gradingDate || undefined}
-              onChange={(e) => {
+              onChange={(value) => {
                 setClosesTouched(true);
-                setClosesOn(e.target.value);
+                setClosesOn(value);
               }}
               required
             />
@@ -140,13 +145,14 @@ function GradingForm({ centres, belts, instructors, onSaved, onCancel }) {
         </div>
         <span className="form-hint grd-hint">The belts students are grading for, from one ladder. For example, 6th Kyu to 3rd Kyu, or Children Kyu 12 Red to Junior Dan.</span>
 
-        <label>
-          Examiner
-          <select value={examinerId} onChange={(e) => setExaminerId(e.target.value)}>
-            <option value="">Not decided yet</option>
-            {instructors.map((i) => <option key={i.id} value={i.id}>{i.fullName}</option>)}
-          </select>
-        </label>
+        <PanelPicker
+          date={gradingDate}
+          startTime={startTime}
+          centreId={centreId}
+          examinerId={panel.examinerId}
+          panelIds={panel.panelIds}
+          onChange={setPanel}
+        />
 
         <div className="button-row form-buttons">
           <button type="submit" className="btn btn-primary" disabled={saving}>
@@ -156,6 +162,18 @@ function GradingForm({ centres, belts, instructors, onSaved, onCancel }) {
         </div>
       </form>
     </section>
+  );
+}
+
+function PanelCell({ session }) {
+  if (!session.examiner) return <span className="adm-muted">Not decided</span>;
+  return (
+    <>
+      <span className="att-name">{session.examiner.name}</span>
+      <span className="att-sub">
+        {session.panel.length === 0 ? "Chief examiner" : `Chief, with ${session.panel.map((p) => p.name).join(", ")}`}
+      </span>
+    </>
   );
 }
 
@@ -171,8 +189,8 @@ function SessionsTable({ sessions, view }) {
           <th scope="col">Date</th>
           <th scope="col">Dojo</th>
           <th scope="col">Belts graded</th>
-          <th scope="col">Examiner</th>
-          <th scope="col">Applications</th>
+          <th scope="col">Panel</th>
+          <th scope="col">Candidates</th>
           <th scope="col">Status</th>
           <th scope="col"><span className="visually-hidden">Actions</span></th>
         </tr>
@@ -184,15 +202,21 @@ function SessionsTable({ sessions, view }) {
               <span className="att-name">{formatShortDate(s.gradingDate)}</span>
               <span className="att-sub">{formatTime(s.startTime)}</span>
             </td>
-            <td data-label="Dojo">{s.centre.name}</td>
+            <td data-label="Dojo">
+              {s.centre.name}
+              {s.privateStudent && <span className="att-sub"><span className="grd-private">Private</span> {s.privateStudent.name}</span>}
+            </td>
             <td data-label="Belts graded">{beltRange(s) === "Not set" ? <span className="adm-muted">Not set</span> : beltRange(s)}</td>
-            <td data-label="Examiner">{s.examiner ? s.examiner.name : <span className="adm-muted">Not decided</span>}</td>
-            <td data-label="Applications">
-              {s.applicationCount} {s.applicationCount === 1 ? "application" : "applications"}
+            <td data-label="Panel"><PanelCell session={s} /></td>
+            <td data-label="Candidates">
+              {s.candidateCount} {s.candidateCount === 1 ? "candidate" : "candidates"}
+              {s.candidateCount > s.applicationCount && (
+                <span className="att-sub">{s.candidateCount - s.applicationCount} waiting for instructor approval</span>
+              )}
             </td>
             <td data-label="Status">{statusText(s)}</td>
             <td className="lesson-actions">
-              <Link to={`/admin/grading/${s.id}`} className="btn btn-outline btn-small">View Applications</Link>
+              <Link to={`/admin/grading/${s.id}`} className="btn btn-outline btn-small">Panel Overview</Link>
             </td>
           </tr>
         ))}
@@ -205,11 +229,15 @@ export default function AdminGrading() {
   const [data, setData] = useState(null);
   const [centres, setCentres] = useState([]);
   const [belts, setBelts] = useState([]);
-  const [instructors, setInstructors] = useState([]);
   const [view, setView] = useState("upcoming");
-  const [showForm, setShowForm] = useState(false);
+  const [showForm, setShowForm] = useState(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  // FSDP-104: students' private grading requests, and the one being scheduled from the form
+  const [requests, setRequests] = useState(null);
+  const [requestsError, setRequestsError] = useState("");
+  const [scheduling, setScheduling] = useState(null);
+  const loadRequests = () => getPrivateGradingRequests().then(setRequests).catch((err) => setRequestsError(err.message));
 
   function load() {
     return getGradingSessions().then(setData).catch((err) => setError(err.message));
@@ -217,23 +245,33 @@ export default function AdminGrading() {
 
   useEffect(() => {
     load();
-    Promise.all([getCentres(), getBelts(), getInstructors()])
-      .then(([centreList, beltList, instructorList]) => {
+    loadRequests(); // FSDP-104
+    Promise.all([getCentres(), getBelts()])
+      .then(([centreList, beltList]) => {
         setCentres(centreList.filter((c) => c.isActive));
         setBelts(beltList);
-        setInstructors(instructorList);
       })
       .catch((err) => setError(err.message));
   }, []);
 
   function handleSaved(session) {
-    setShowForm(false);
+    setShowForm(null);
+    setScheduling(null); // FSDP-104
+    loadRequests();
     setView("upcoming");
-    setNotice(`Grading created for ${formatShortDate(session.gradingDate)} at ${session.centre.name}.`);
+    const told = [session.examiner, ...session.panel].filter(Boolean).length;
+    const panelText = told > 0 ? ` The ${told === 1 ? "examiner has" : `${told} panel instructors have`} been emailed.` : "";
+    setNotice(
+      session.privateStudent
+        ? `Private grading set up for ${session.privateStudent.name} on ${formatShortDate(session.gradingDate)} at ${session.centre.name}. They've been emailed to apply and pay.${panelText}`
+        : `Grading created for ${formatShortDate(session.gradingDate)} at ${session.centre.name}.${panelText}`
+    );
     load();
   }
 
   const sessions = data ? data[view] : [];
+  // FSDP-104: the Requests tab counts its own list
+  const countFor = (key) => (key === "requests" ? requests?.length : data?.[key]?.length) || 0;
 
   return (
     <section className="section">
@@ -241,19 +279,32 @@ export default function AdminGrading() {
         <PageHeader
           eyebrow="Scheduling · Grading"
           title="Grading Sessions"
-          lead="Schedule gradings, then open one to see which students are ready to grade."
+          lead="Schedule gradings and their panels, then open one to see every candidate on one page."
           actions={
             !showForm && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  setNotice("");
-                  setShowForm(true);
-                }}
-              >
-                New Grading Session
-              </button>
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setNotice("");
+                    setShowForm("group");
+                  }}
+                >
+                  New Grading Session
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => {
+                    setNotice("");
+                    setScheduling(null); // FSDP-104
+                    setShowForm("private");
+                  }}
+                >
+                  New Private Grading
+                </button>
+              </div>
             )
           }
         />
@@ -261,13 +312,16 @@ export default function AdminGrading() {
         {notice && <p className="notice admin-notice" role="status">{notice}</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
 
-        {showForm && (
-          <GradingForm
+        {showForm === "group" && (
+          <GradingForm centres={centres} belts={belts} onSaved={handleSaved} onCancel={() => setShowForm(null)} />
+        )}
+        {showForm === "private" && (
+          <PrivateGradingForm
+            key={scheduling?.id ?? "new"}
             centres={centres}
-            belts={belts}
-            instructors={instructors}
+            request={scheduling} /* FSDP-104: filled in from a student's request */
             onSaved={handleSaved}
-            onCancel={() => setShowForm(false)}
+            onCancel={() => { setShowForm(null); setScheduling(null); }}
           />
         )}
 
@@ -276,14 +330,25 @@ export default function AdminGrading() {
             {VIEWS.map((v) => (
               <button key={v.key} type="button" aria-pressed={view === v.key} onClick={() => setView(v.key)}>
                 {v.label}
-                {data && data[v.key].length > 0 ? ` (${data[v.key].length})` : ""}
+                {countFor(v.key) > 0 ? ` (${countFor(v.key)})` : ""}
               </button>
             ))}
           </div>
         </div>
 
-        {!data && !error && <p>Loading...</p>}
-        {data && <SessionsTable sessions={sessions} view={view} />}
+        {view === "requests" ? (
+          <PrivateGradingRequests /* FSDP-104 */
+            requests={requests}
+            error={requestsError}
+            onChanged={loadRequests}
+            onSchedule={(r) => { setNotice(""); setScheduling(r); setShowForm("private"); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+          />
+        ) : (
+          <>
+            {!data && !error && <p>Loading...</p>}
+            {data && <SessionsTable sessions={sessions} view={view} />}
+          </>
+        )}
       </div>
     </section>
   );

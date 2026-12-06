@@ -82,9 +82,29 @@ export async function resetPassword(raw, passwordHash) {
          AND used_at IS NULL AND expires_at > NOW()
        RETURNING user_id
      )
-     UPDATE users u SET password_hash = $2
+     -- The link was emailed to them, so this also confirms their email.
+     UPDATE users u SET password_hash = $2, email_verified_at = COALESCE(u.email_verified_at, NOW())
      FROM used WHERE u.id = used.user_id
      RETURNING u.id, u.full_name, u.email, u.role`,
+    [hashToken(raw), passwordHash]
+  );
+  return result.rows[0] ?? null;
+}
+
+// Existing member sets their first password from the setup email (FSDP-88).
+// Uses up the link, saves the password and confirms the email in ONE
+// statement. Returns the user, or null if the link was invalid, used or expired.
+export async function setupAccount(raw, passwordHash) {
+  const result = await pool.query(
+    `WITH used AS (
+       UPDATE account_tokens SET used_at = NOW()
+       WHERE token_hash = $1 AND purpose = 'account_setup'
+         AND used_at IS NULL AND expires_at > NOW()
+       RETURNING user_id
+     )
+     UPDATE users u SET password_hash = $2, email_verified_at = COALESCE(u.email_verified_at, NOW())
+     FROM used WHERE u.id = used.user_id
+     RETURNING u.id, u.full_name, u.email, u.role, u.email_verified_at`,
     [hashToken(raw), passwordHash]
   );
   return result.rows[0] ?? null;

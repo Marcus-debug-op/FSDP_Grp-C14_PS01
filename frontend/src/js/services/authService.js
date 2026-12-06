@@ -56,6 +56,14 @@ export const resendVerification = () =>
     headers: { Authorization: `Bearer ${localStorage.getItem("shinjukai_token") || ""}` },
   });
 
+// FSDP-88 existing member sets their password from the setup email.
+export const checkSetupToken = (token) =>
+  request("/api/auth/setup-account/check", { method: "POST", body: JSON.stringify({ token }) });
+
+// Returns { token, user }, like sign-in.
+export const setupAccount = ({ token, password }) =>
+  request("/api/auth/setup-account", { method: "POST", body: JSON.stringify({ token, password }) });
+
 // Step 1 signup check: only returns { exists }, not private application details.
 export const checkSignupEmail = (email) =>
   request("/api/auth/check-email", { method: "POST", body: JSON.stringify({ email }) });

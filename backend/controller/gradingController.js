@@ -16,6 +16,7 @@ import * as Grading from "../model/gradingModel.js";
 import * as Payment from "../model/paymentModel.js";
 import { findCurrentBelt } from "../model/beltModel.js";
 import { getStripe } from "../stripe.js";
+import { gradingEligible } from "../utils/notices.js";
 
 const FRONTEND_URL = () => (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
 
@@ -32,8 +33,8 @@ function percentOf(done, required) {
 }
 
 // Everything known about one student's standing for their next grading.
-// Returns the exact object GET /eligibility sends.
-async function assess(userId) {
+// Returns the exact object GET /eligibility sends. Exported for FSDP-104 private grading requests.
+export async function assess(userId) {
   const [belt, nextBelt, training, nextGrading] = await Promise.all([
     findCurrentBelt(userId),
     Grading.findNextBelt(userId),
@@ -154,6 +155,7 @@ async function assess(userId) {
           centreName: nextGrading.centre_name,
           centreAddress: nextGrading.centre_address,
           ladder: nextGrading.ladder,
+          isPrivate: Boolean(nextGrading.is_private), // FSDP-104: set up for this student only
         }
       : null,
     application: application
@@ -175,17 +177,55 @@ async function assess(userId) {
 // GET /api/grading/eligibility
 export async function getEligibility(req, res, next) {
   try {
-    res.json(await assess(req.user.id));
+    const standing = await assess(req.user.id);
+    res.json(standing);
+    noticeIfEligible(req.user.id, standing); // FSDP-124: after the response, not awaited
   } catch (err) {
     next(err);
   }
 }
 
 // ---------------------------------------------------------------------
-// FSDP-66: track grading application status
+// Ready to grade notice + email, once per belt
 // ---------------------------------------------------------------------
 
-// The four steps every tracked application moves through, in order. The page
+// Sends the notice when an active member meets every requirement and hasn't
+// already applied for that belt. Repeat calls are cheap: the dedupe key stops a second notice.
+async function noticeIfEligible(studentId, standing) {
+  try {
+    if (!standing.eligible) return null;
+    if (await Grading.hasAppliedForBelt(studentId, standing.nextBelt.id)) return null;
+    if (!(await Payment.hasActiveMembership(studentId))) return null;
+    return await gradingEligible(studentId, {
+      belt: standing.nextBelt, grading: standing.nextGrading, fee: standing.fee,
+    });
+  } catch (err) {
+    console.error("Couldn't send grading eligibility notice to student", studentId, err.message);
+    return null;
+  }
+}
+
+// For check-in and attendance hooks. Uses assess() so it always agrees with the
+// Grading page. Never throws, so callers can fire it without awaiting.
+export async function checkEligibleNotice(studentId) {
+  try {
+    return await noticeIfEligible(studentId, await assess(studentId));
+  } catch (err) {
+    console.error("Couldn't check grading eligibility for student", studentId, err.message);
+    return null;
+  }
+}
+
+// Same check for a whole roster, one student at a time so a big class doesn't crowd the database.
+export async function checkEligibleNotices(studentIds) {
+  for (const id of new Set(studentIds)) await checkEligibleNotice(id);
+}
+
+// ---------------------------------------------------------------------
+// track grading application status
+// ---------------------------------------------------------------------
+
+// The steps every tracked application moves through, in order. The page
 // draws them as a timeline, so step 1 is always the first and the furthest
 // reached is highlighted. `key` is stable for styling/tests; `label` is what
 // the student reads, worded exactly as the story asks.
@@ -194,16 +234,19 @@ const STATUS_STEPS = [
   { key: "accepted", label: "Accepted" },
   { key: "assessed", label: "Assessed" },
   { key: "processing", label: "Submitted for processing" },
+  { key: "released", label: "Results released" }, // FSDP-106
 ];
 
 // Which step a row has reached, from the two tables findApplicationStatuses
 // reads. Checked furthest-first so the latest stage wins:
+//   5 the result has been released (FSDP-106)                   -> "Results released"
 //   4 the assessment has been submitted (or a result exists, which can only
 //     follow submission) -> "Submitted for processing", results stay hidden
 //   3 an assessment row exists but isn't submitted yet          -> "Assessed"
 //   2 an instructor has approved the application                -> "Accepted"
 //   1 nothing beyond applying and paying                        -> "Submitted"
 function stepIndexFor(row) {
+  if (row.released_on) return 4;                    // FSDP-106: result released to the student
   if (
     row.assessment_status === "submitted" ||
     row.application_status === "passed" ||
@@ -232,6 +275,7 @@ function toApplicationStatus(row) {
     appliedOn: row.applied_on,
     acceptedOn: row.accepted_on || null,
     assessedOn: row.assessed_on || null,
+    releasedOn: row.released_on || null,           // FSDP-106
     // 1-based: the step the application has reached, of STATUS_STEPS.length.
     step: i + 1,
     statusKey: step.key,
@@ -242,7 +286,7 @@ function toApplicationStatus(row) {
 // GET /api/grading/applications/me
 //
 // The student's own grading applications for the status tracker, newest first.
-// `steps` is the fixed four-step journey so the page can draw the whole
+// `steps` is the fixed journey so the page can draw the whole
 // timeline, including stages not yet reached, without hard-coding the labels.
 export async function getMyApplications(req, res, next) {
   try {

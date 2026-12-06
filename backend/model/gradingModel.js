@@ -111,13 +111,15 @@ export async function findNextGradingSession(userId) {
             (gs.grading_date - ${SGT_TODAY})::int             AS days_to_grading,
             c.name                                            AS centre_name,
             c.address                                         AS centre_address,
-            COALESCE(minb.ladder, maxb.ladder)                AS ladder
+            COALESCE(minb.ladder, maxb.ladder)                AS ladder,
+            (gs.private_student_id IS NOT NULL)               AS is_private -- FSDP-104
      FROM grading_sessions gs
      LEFT JOIN centres c ON c.id = gs.centre_id
      LEFT JOIN belt_ranks minb ON minb.id = gs.min_target_belt_id
      LEFT JOIN belt_ranks maxb ON maxb.id = gs.max_target_belt_id
      WHERE gs.status = 'scheduled'
        AND gs.grading_date >= ${SGT_TODAY}
+       AND (gs.private_student_id IS NULL OR gs.private_student_id = $1)
        AND (
          (minb.id IS NULL AND maxb.id IS NULL)
          OR EXISTS (
@@ -133,6 +135,7 @@ export async function findNextGradingSession(userId) {
                 WHERE ga.grading_session_id = gs.id AND ga.student_id = $1
                   AND ga.status NOT IN ('withdrawn', 'rejected')
               ) DESC,
+              (gs.private_student_id IS NOT NULL) DESC,
               (gs.registration_closes_on >= ${SGT_TODAY}) DESC,
               gs.grading_date, gs.start_time
      LIMIT 1`,
@@ -154,6 +157,18 @@ export async function findApplicationForSession(userId, gradingSessionId) {
     [userId, gradingSessionId]
   );
   return result.rows[0];
+}
+
+// Live application for this belt at any grading, past or upcoming
+// (so a student waiting for results isn't told "you're ready to grade").
+export async function hasAppliedForBelt(userId, beltId) {
+  const result = await pool.query(
+    `SELECT EXISTS (SELECT 1 FROM grading_applications
+                    WHERE student_id = $1 AND target_belt_id = $2
+                      AND status NOT IN ('withdrawn', 'rejected')) AS applied`,
+    [userId, beltId]
+  );
+  return result.rows[0].applied;
 }
 
 // ---------------------------------------------------------------------
@@ -263,9 +278,9 @@ export async function createApplicationFromPayment(client, { studentId, gradingS
 
 // The student's grading applications, newest grading first, for the status
 // tracker. Each row carries just enough to place the application on the
-// four-step journey the story asks for:
+// journey the story asks for (FSDP-106 added the last step):
 //
-//   Submitted -> Accepted -> Assessed -> Submitted for processing
+//   Submitted -> Accepted -> Assessed -> Submitted for processing -> Results released
 //
 // derived from two tables:
 //   * grading_applications.instructor_approved_at  -- an instructor has
@@ -278,10 +293,9 @@ export async function createApplicationFromPayment(client, { studentId, gradingS
 // they are not stages on the way to a grading, and the student starts fresh if
 // they apply again.
 //
-// Grading results and belt promotions are deliberately NOT selected here. The
-// brief puts them out of scope, so a submitted assessment is reported only as
-// "Submitted for processing" -- never pass or fail. result/signature columns
-// on grading_assessments are not read at all.
+// The result itself (pass/fail, feedback) is still NOT selected here -- only
+// whether it has been released (FSDP-106). The result is served by
+// gradingResultModel, which hides it until release.
 //
 // LEFT JOIN on grading_assessments: most applications have no assessment row
 // yet, and that is the normal "Submitted"/"Accepted" state, not an error.
@@ -299,7 +313,9 @@ export async function findApplicationStatuses(userId) {
             c.name                                            AS centre_name,
             asmt.status                                       AS assessment_status,
             to_char(COALESCE(asmt.signed_at, asmt.updated_at, asmt.created_at)
-                    AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS assessed_on
+                    AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS assessed_on,
+            -- FSDP-106: set once an admin / chief examiner releases the result (migration 021)
+            to_char(ga.result_released_at AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS released_on
      FROM grading_applications ga
      JOIN belt_ranks b ON b.id = ga.target_belt_id
      JOIN grading_sessions gs ON gs.id = ga.grading_session_id

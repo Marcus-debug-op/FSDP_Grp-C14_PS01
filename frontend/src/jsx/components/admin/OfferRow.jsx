@@ -3,6 +3,7 @@ import { formatTime } from "../../../js/utils/formatters.js";
 
 function optionText(i) {
   if (i.declined) return `${i.name} - already declined`;
+  if (i.isFree && i.suggested) return `${i.name} (suggested)`;
   if (i.isFree) return i.name;
   const c = i.conflicts[0];
   const where = c.travelOnly ? ` at ${c.centreName}, too close to travel` : "";
@@ -19,7 +20,12 @@ export default function OfferRow({ colSpan, prompt, hint, loadInstructors, onOff
   useEffect(() => {
     let active = true;
     loadRef.current()
-      .then((list) => active && setInstructors(list))
+      .then((list) => {
+        if (!active) return;
+        setInstructors(list);
+        const best = list.find((i) => i.suggested);
+        if (best) setInstructorId(String(best.id));
+      })
       .catch((err) => active && setError(err.message));
     return () => {
       active = false;
@@ -27,6 +33,8 @@ export default function OfferRow({ colSpan, prompt, hint, loadInstructors, onOff
   }, []);
 
   const free = instructors ? instructors.filter((i) => i.isFree && !i.declined) : [];
+  const suggested = instructors?.find((i) => i.suggested);
+  const chosen = instructors?.find((i) => String(i.id) === instructorId);
 
   async function submit(event) {
     event.preventDefault();
@@ -47,6 +55,18 @@ export default function OfferRow({ colSpan, prompt, hint, loadInstructors, onOff
         <form className="lesson-cancel offer-row" onSubmit={submit}>
           <p>{prompt}</p>
           {error && <p className="form-error" role="alert">{error}</p>}
+          {suggested && (
+            <div className="cover-suggest" role="note">
+              <span className="cover-suggest-tag">Suggested</span>
+              <span className="cover-suggest-name">{suggested.name}</span>
+              <span className="cover-suggest-why">{suggested.fit.reasons.join(" · ")}</span>
+              {instructorId !== String(suggested.id) && (
+                <button type="button" className="link-button" onClick={() => setInstructorId(String(suggested.id))}>
+                  Pick {suggested.name.split(" ").slice(-1)[0]}
+                </button>
+              )}
+            </div>
+          )}
           <label>
             Instructor
             <select value={instructorId} onChange={(e) => setInstructorId(e.target.value)} disabled={!instructors}>
@@ -55,6 +75,7 @@ export default function OfferRow({ colSpan, prompt, hint, loadInstructors, onOff
                 <option key={i.id} value={i.id} disabled={!i.isFree || i.declined}>{optionText(i)}</option>
               ))}
             </select>
+            {chosen?.fit && chosen !== suggested && <span className="form-hint">{chosen.fit.reasons.join(" · ")}</span>}
             {hint && <span className="form-hint">{hint}</span>}
           </label>
           <div className="card-actions">

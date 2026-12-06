@@ -54,6 +54,7 @@ export const getUpcomingGradings = () => request("/gradings").then((d) => d.grad
 // FSDP-18 / FSDP-75: the examiner's candidates, and saving one assessment.
 // body: { result: "pass" | "fail" | null, feedback, signature, submit }
 export const getAssessments = (gradingId) => request(`/gradings/${gradingId}/assessments`);
+export const getGradingPanel = (gradingId) => request(`/gradings/${gradingId}/panel`);
 export const saveAssessment = (gradingId, applicationId, body) =>
   request(`/gradings/${gradingId}/assessments/${applicationId}`, { method: "PUT", body }).then((d) => d.candidate);
 // Grading sheet: many candidates at once. body: { items: [{ applicationId, result, feedback, signature? }],

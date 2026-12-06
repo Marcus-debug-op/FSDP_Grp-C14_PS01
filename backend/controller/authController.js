@@ -35,10 +35,11 @@ function parsePhoto(input) {
   return { photoMime: input.type, photoBuffer };
 }
 
-function createToken(user) {
+// Exported for account setup (FSDP-88), which signs the member in too.
+export function createToken(user) {
   return jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: "8h" });
 }
-function publicUser(row) {
+export function publicUser(row) {
   // emailVerified: FSDP-89. Anyone without the column value yet counts as confirmed.
   return { id: row.id, fullName: row.full_name, email: row.email, role: row.role, emailVerified: row.email_verified_at !== null };
 }

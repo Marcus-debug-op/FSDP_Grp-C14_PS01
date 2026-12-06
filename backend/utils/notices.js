@@ -279,3 +279,149 @@ export function welcomeStudent(studentId, { centreName }) {
     },
   });
 }
+
+// a grading result was released. One notice + email per application.
+// r = released result from gradingResultModel.releaseResult
+export function gradingResultReleased(r) {
+  const on = longDate(r.gradingDate);
+  const lines = {
+    pass: r.beltUpdated
+      ? `Congratulations, you passed your ${r.beltName} grading on ${on}. Your belt and belt history have been updated.`
+      : `Congratulations, you passed your ${r.beltName} grading on ${on}.`,
+    fail: `Your result for the ${r.beltName} grading on ${on} is out. You didn't pass this time, and the examiner's feedback says what to work on next.`,
+    deferred: `Your result for the ${r.beltName} grading on ${on} has been deferred. The examiner's feedback explains what happens next.`,
+  };
+  const line = lines[r.result] || `Your result for the ${r.beltName} grading on ${on} is out.`;
+  return notify({
+    userId: r.studentId,
+    type: "grading_update",
+    title: `Grading result out: ${r.beltName}`,
+    body: line,
+    dedupeKey: `grading-result:${r.applicationId}`,
+    email: {
+      subject: `Your grading result is out: ${r.beltName}`,
+      paragraphs: [line, "You can read your result and the examiner's feedback on the website."],
+      button: { label: "See my result", path: "/grading/results" },
+    },
+  });
+}
+
+// The student meets every requirement for their next belt. Told once per belt (dedupe key).
+// details = { belt: { id, name }, grading: assess().nextGrading or null, fee: { amountCents } or null }
+export function gradingEligible(studentId, { belt, grading, fee }) {
+  const ready = `You now meet every requirement for your ${belt.name} grading.`;
+  const when = !grading
+    ? "No grading is scheduled yet. The date will appear on your Grading page as soon as there is one."
+    : grading.registrationOpen
+      ? `The next grading is on ${longDate(grading.gradingDate)}${grading.centreName ? ` at ${grading.centreName}` : ""}. Apply by ${longDate(grading.registrationClosesOn)}.`
+      : `Applications for the grading on ${longDate(grading.gradingDate)} have closed. The next one will appear on your Grading page.`;
+  const feeLine = grading?.registrationOpen && fee ? [`The exam fee is ${money(fee.amountCents)}, paid when you apply.`] : [];
+  return notify({
+    userId: studentId,
+    type: "grading_eligible",
+    title: `You're ready to grade for ${belt.name}`,
+    body: `${ready} ${when}`,
+    dedupeKey: `grading-eligible:${studentId}:${belt.id}`,
+    email: {
+      subject: `You're ready for your ${belt.name} grading`,
+      paragraphs: [ready, when, ...feeLine],
+      button: { label: "Go to Grading", path: "/grading" },
+    },
+  });
+}
+
+function gradingWhen(session) {
+  return `${longDate(session.gradingDate)} at ${clock(session.startTime)}, ${session.centre.name}`;
+}
+
+export function gradingPanelChanged(instructorId, session, change) {
+  const when = gradingWhen(session);
+  const kind = session.privateStudent ? `private grading for ${session.privateStudent.name}` : "grading";
+  const lines = {
+    chief: `You're the chief examiner for the ${kind} on ${when}.`,
+    member: `You're on the panel for the ${kind} on ${when}.`,
+    removed: `You're no longer on the panel for the ${kind} on ${when}.`,
+  };
+  const line = lines[change];
+  const others = [session.examiner, ...(session.panel || [])].filter((p) => p && p.id !== instructorId).map((p) => p.name);
+  const paragraphs = [line];
+  if (change !== "removed" && others.length > 0) paragraphs.push(`Also on the panel: ${others.join(", ")}.`);
+  if (change !== "removed") {
+    paragraphs.push("You can see every candidate on the panel overview, and assess them on the day.");
+  }
+  return notify({
+    userId: instructorId,
+    type: "grading_update",
+    title: change === "removed" ? `Off the panel: ${longDate(session.gradingDate)}` : `Grading panel: ${longDate(session.gradingDate)}`,
+    body: line,
+    dedupeKey: `grading-panel:${session.id}:${instructorId}:${change}:${Date.now()}`,
+    email: {
+      subject: change === "removed"
+        ? `You're off the grading panel on ${longDate(session.gradingDate)}`
+        : `You're on the grading panel on ${longDate(session.gradingDate)}`,
+      paragraphs,
+      button: change === "removed"
+        ? { label: "View my calendar", path: "/instructor/calendar" }
+        : { label: "Open panel overview", path: `/instructor/gradings/${session.id}/panel` },
+    },
+  });
+}
+
+export function privateGradingScheduled(studentId, session, beltName) {
+  const when = gradingWhen(session);
+  const line = `A private grading for ${beltName} has been set up for you on ${when}.`;
+  const paragraphs = [line];
+  if (session.privateNote) paragraphs.push(sentence(session.privateNote));
+  paragraphs.push("To take part, apply and pay the grading fee from your Grading page before the grading day.");
+  return notify({
+    userId: studentId,
+    type: "grading_update",
+    title: `Private grading: ${longDate(session.gradingDate)}`,
+    body: `${line} Apply and pay the fee from your Grading page.`,
+    dedupeKey: `private-grading:${session.id}`,
+    email: {
+      subject: `Your private grading on ${longDate(session.gradingDate)}`,
+      paragraphs,
+      button: { label: "Go to my Grading page", path: "/grading" },
+    },
+  });
+}
+
+// FSDP-104: the student asked for a private grading. r = privateGradingRequestModel's request
+export function privateGradingRequested(studentId, r) {
+  const dates = r.preferredDates.map(longDate).join(", ");
+  return notify({
+    userId: studentId,
+    type: "grading_update",
+    title: "Private grading request sent",
+    body: `We've got your request for a private ${r.belt.name} grading at ${r.centre.name} (${dates}). You'll hear from us once it's scheduled.`,
+    dedupeKey: `private-grading-request:${r.id}`,
+    email: {
+      subject: "We've got your private grading request",
+      paragraphs: [
+        `Thanks, we've received your request for a private ${r.belt.name} grading.`,
+        `Dojo: ${r.centre.name}`,
+        `Dates that suit you: ${dates}`,
+        "We'll email you again once it's scheduled with an examiner. You'll pay the grading fee after that, not now.",
+      ],
+      button: { label: "View my Grading page", path: "/grading" },
+    },
+  });
+}
+
+// FSDP-104: the admin declined the request. r = the declined request, with r.declineReason
+export function privateGradingDeclined(studentId, r) {
+  const line = `Your request for a private ${r.belt.name} grading couldn't be arranged.`;
+  return notify({
+    userId: studentId,
+    type: "grading_update",
+    title: "Private grading request declined",
+    body: `${line} ${sentence(r.declineReason)}`,
+    dedupeKey: `private-grading-declined:${r.id}`,
+    email: {
+      subject: "About your private grading request",
+      paragraphs: [line, `From the dojo: ${sentence(r.declineReason)}`, "You can apply for a scheduled grading, or send a new request, from your Grading page."],
+      button: { label: "Go to my Grading page", path: "/grading" },
+    },
+  });
+}

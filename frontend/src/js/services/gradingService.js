@@ -59,10 +59,37 @@ export async function applyForGrading(gradingSessionId) {
 //   { steps:        [{ key, label }, ...]   the fixed four-step journey,
 //     applications: [{ id, gradingSessionId, belt:{name,colour},
 //                      gradingDate, startTime, centreName, appliedOn,
-//                      acceptedOn, assessedOn,
+//                      acceptedOn, assessedOn, releasedOn,
 //                      step, statusKey, statusLabel }, ...] }  newest first
 //
-// `step` is 1..steps.length -- how far this application has reached. Grading
-// results are out of scope and never included: a submitted assessment shows
-// only as "Submitted for processing".
+// `step` is 1..steps.length -- how far this application has reached. The result
+// itself is never included here; once released the last step is "Results released"
+// and the result is read with getMyResults (FSDP-106).
 export const getMyApplications = () => request("/api/grading/applications/me");
+
+// the student's assessed gradings, newest first:
+//   { results: [{ applicationId, belt:{name,colour}, gradingDate, centreName, assessedOn,
+//                 released, releasedOn, result, feedback, examinerName }] }
+// result / feedback / examinerName are null until an admin or the chief examiner releases them.
+export const getMyResults = () => request("/api/grading/results/me");
+
+// FSDP-106 release (admin, or the grading's chief examiner). Each released student gets a notice + email.
+// One result: { released: { applicationId, studentId, result, beltUpdated } }
+export const releaseResult = (applicationId) =>
+  request(`/api/grading-results/applications/${applicationId}/release`, { method: "POST" });
+// Every submitted, unreleased result in one grading: { releasedCount, released: [...] }
+export const releaseGradingResults = (gradingId) =>
+  request(`/api/grading-results/sessions/${gradingId}/release`, { method: "POST" });
+
+// FSDP-104 private grading requests. Student:
+//   { request, canRequest, blockedReason, eligible, belt, centres, homeCentreId, maxDates, firstDate, lastDate }
+export const getMyPrivateGradingRequest = () => request("/api/grading-requests/me");
+// body: { centreId, dates: ["YYYY-MM-DD", ...up to 3], note }
+export const requestPrivateGrading = (body) =>
+  request("/api/grading-requests", { method: "POST", body }).then((d) => d.request);
+export const withdrawPrivateGradingRequest = (id) =>
+  request(`/api/grading-requests/${id}/withdraw`, { method: "POST" });
+// Admin: waiting requests with each student's standing, and declining one with a reason.
+export const getPrivateGradingRequests = () => request("/api/grading-requests").then((d) => d.requests);
+export const declinePrivateGradingRequest = (id, reason) =>
+  request(`/api/grading-requests/${id}/decline`, { method: "POST", body: { reason } });
