@@ -6,7 +6,7 @@
 | -------------------------------------          | --------------------|
 | Balasubramanian Aswin Kumar (Team Leader)      | Aswinkumar03        |
 | Marcus Ng                                      | Marcus-debug-op     |
-| Timely Loh                                     | Timely              |
+| Timely Loh                                     | bouttimegit         |
 | Tang Quan Jun                                  | Quanjune            | 
 | Matthew Tay                                    | Spadnana            |
 
