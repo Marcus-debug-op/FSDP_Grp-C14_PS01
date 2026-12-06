@@ -143,18 +143,32 @@ export async function listClasses(req, res, next) {
   }
 }
 
-// GET /api/instructor/calendar?month=YYYY-MM
+// "2026-12-01" moved by a number of days, still as YYYY-MM-DD.
+function shiftDay(ymd, days) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+// GET /api/instructor/calendar?month=YYYY-MM          a whole month
+// GET /api/instructor/calendar?week=YYYY-MM-DD        7 days from that date (the Week tab)
 export async function getCalendar(req, res, next) {
   try {
-    const month = req.query.month;
-    if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-      return res.status(400).json({ message: "Month must look like 2026-11." });
+    const { month, week } = req.query;
+    let from;
+    let to;
+    if (week !== undefined) {
+      if (!isValidDate(week)) return res.status(400).json({ message: "Week must start on a valid date." });
+      from = week;
+      to = shiftDay(week, 6);
+    } else {
+      if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        return res.status(400).json({ message: "Month must look like 2026-11." });
+      }
+      const [year, monthNumber] = month.split("-").map(Number);
+      const lastDay = new Date(year, monthNumber, 0).getDate();
+      from = `${month}-01`;
+      to = `${month}-${String(lastDay).padStart(2, "0")}`;
     }
-
-    const [year, monthNumber] = month.split("-").map(Number);
-    const lastDay = new Date(year, monthNumber, 0).getDate();
-    const from = `${month}-01`;
-    const to = `${month}-${String(lastDay).padStart(2, "0")}`;
 
     const [classes, gradings, privateRows, closures, leaveRows] = await Promise.all([
       Instructor.listClassesBetween(req.user.id, from, to),
@@ -1143,6 +1157,36 @@ export async function saveAssessmentSheet(req, res, next) {
     const updated = await saveAndList(res, grading, req.user.id, items);
     if (!updated) return;
     res.json({ candidates: updated.map(publicCandidate) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- Calendar: Past lessons tab ----------
+
+// GET /api/instructor/past-lessons?offset=0
+// The instructor's past lessons, newest first, 20 at a time, with who came.
+export async function getPastLessons(req, res, next) {
+  try {
+    const offset = Number(req.query.offset || 0);
+    if (!Number.isInteger(offset) || offset < 0) return res.status(400).json({ message: "Offset must be 0 or more." });
+
+    // One extra row tells us whether there's another page.
+    const rows = await Instructor.listPastLessons(req.user.id, HISTORY_PAGE_SIZE + 1, offset);
+    res.json({
+      hasMore: rows.length > HISTORY_PAGE_SIZE,
+      lessons: rows.slice(0, HISTORY_PAGE_SIZE).map((row) => ({
+        kind: row.kind,
+        id: row.id,
+        title: row.title,
+        centre: row.centre,
+        studentName: row.student_name,
+        date: row.lesson_date,
+        startTime: row.start_time,
+        attendanceClosed: row.attendance_closed,
+        ...markSummary(row),
+      })),
+    });
   } catch (err) {
     next(err);
   }

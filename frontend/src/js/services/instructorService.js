@@ -27,7 +27,11 @@ async function request(path, { method = "GET", body } = {}) {
 // Today's group classes and accepted private lessons: { classes, privateLessons }.
 // Pass a YYYY-MM-DD date for another day (for example tomorrow).
 export const getToday = (date) => request(date ? `/classes?date=${date}` : "/classes");
-export const getCalendar = (month) => request(`/calendar?month=${month}`);
+// month: "YYYY-MM" for a month, or { week: "YYYY-MM-DD" } for 7 days from that date.
+export const getCalendar = (month) =>
+  request(`/calendar?${new URLSearchParams(typeof month === "string" ? { month } : month)}`);
+// Past lessons tab: past classes and private lessons, newest first, 20 at a time.
+export const getPastLessons = (offset = 0) => request(`/past-lessons?offset=${offset}`);
 // status: "present" | "absent" | null (clears the mark)
 export const markPrivateLesson = (lessonId, status) =>
   request(`/private-lessons/${lessonId}/attendance`, { method: "PUT", body: { status } }).then((d) => d.lesson);

@@ -783,6 +783,53 @@ const PRIVATE_AS_MARK = `CASE pl.status WHEN 'completed' THEN 'present'
                                         WHEN 'no_show' THEN 'absent'
                                         ELSE 'not_marked' END`;
 
+// The Calendar's Past lessons tab: the instructor's lessons that have started,
+// newest first, a page at a time. Group classes come with how many students got
+// each mark; a private lesson's single mark is its status.
+export async function listPastLessons(instructorId, limit, offset) {
+  const result = await pool.query(
+    `SELECT * FROM (
+       SELECT 'class' AS kind, cs.id, cl.title, ce.name AS centre, NULL AS student_name,
+              cs.session_date AS day, cs.start_time AS starts,
+              to_char(cs.session_date, 'YYYY-MM-DD') AS lesson_date,
+              to_char(cs.start_time, 'HH24:MI') AS start_time,
+              ${ATTENDANCE_CLOSED} AS attendance_closed,
+              marks.present, marks.late, marks.absent, marks.excused,
+              (SELECT COUNT(*)::int FROM bookings b
+               WHERE b.session_id = cs.id AND b.status = 'booked'
+                 AND NOT EXISTS (SELECT 1 FROM attendance x
+                                 WHERE x.session_id = cs.id AND x.student_id = b.student_id)) AS not_marked
+       FROM class_sessions cs
+       JOIN classes cl ON cl.id = cs.class_id
+       JOIN centres ce ON ce.id = COALESCE(cs.centre_id, cl.centre_id)
+       CROSS JOIN LATERAL (
+         SELECT COUNT(*) FILTER (WHERE a.status = 'present')::int AS present,
+                COUNT(*) FILTER (WHERE a.status = 'late')::int AS late,
+                COUNT(*) FILTER (WHERE a.status = 'absent')::int AS absent,
+                COUNT(*) FILTER (WHERE a.status = 'excused')::int AS excused
+         FROM attendance a WHERE a.session_id = cs.id
+       ) marks
+       WHERE cs.instructor_id = $1 AND cs.status <> 'cancelled' AND ${CLASS_STARTED}
+       UNION ALL
+       SELECT 'private', pl.id, 'Private lesson', ce.name, st.full_name,
+              pl.lesson_date, pl.start_time,
+              to_char(pl.lesson_date, 'YYYY-MM-DD'), to_char(pl.start_time, 'HH24:MI'),
+              NOT ${PRIVATE_CAN_MARK},
+              (pl.status = 'completed')::int, 0, (pl.status = 'no_show')::int, 0,
+              (pl.status = 'scheduled')::int
+       FROM private_lessons pl
+       JOIN users st ON st.id = pl.student_id
+       JOIN centres ce ON ce.id = pl.centre_id
+       WHERE pl.instructor_id = $1 AND pl.status IN ('scheduled', 'completed', 'no_show')
+         AND ${PRIVATE_ACCEPTED} AND ${PRIVATE_STARTED}
+     ) lessons
+     ORDER BY day DESC, starts DESC, id DESC
+     LIMIT $2 OFFSET $3`,
+    [instructorId, limit, offset]
+  );
+  return result.rows;
+}
+
 // One student's past lessons with this instructor between two dates (null = no
 // limit on that side): group classes they booked or were marked for, and private lessons.
 // status: present / late / absent / excused, or not_marked.
