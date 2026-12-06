@@ -18,7 +18,9 @@ import { findCurrentBelt } from "../model/beltModel.js";
 import { getStripe } from "../stripe.js";
 import { gradingEligible } from "../utils/notices.js";
 
-const FRONTEND_URL = () => (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+// Stripe sends the visitor's own browser back here, so this stays the address they
+// are already on (localhost while developing), not the deployed site.
+import { frontendUrl } from "../utils/urls.js";
 
 // An application in one of these states no longer counts: the student may
 // apply for the same grading again. Matches LIVE_APPLICATION in instructorModel.
@@ -417,8 +419,8 @@ export async function applyForGrading(req, res, next) {
         metadata,
         payment_intent_data: { metadata },             // lets the webhook record declined cards
         expires_at: Math.floor(Date.now() / 1000) + 31 * 60, // unpaid checkouts expire after ~30 min
-        success_url: `${FRONTEND_URL()}/payments/success?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${FRONTEND_URL()}/grading?cancelled=1`,
+        success_url: `${frontendUrl()}/payments/success?session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${frontendUrl()}/grading?cancelled=1`,
       });
     } catch (err) {
       // Checkout never opened, so don't leave a payment sitting at "pending".

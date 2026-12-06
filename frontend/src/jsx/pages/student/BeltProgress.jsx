@@ -5,6 +5,7 @@ import BeltLadder from "../../components/student/BeltLadder.jsx";
 import { getMyBelt, getMyHistory, getMyLadder } from "../../../js/services/beltService.js";
 import { getEligibility } from "../../../js/services/gradingService.js";
 import { colourHex, formatDate, timeAtBelt } from "../../../js/utils/beltFormat.js";
+import "../../../css/record.css"; // FSDP-116
 
 export default function BeltProgress() {
   const [belt, setBelt] = useState(undefined);
@@ -78,6 +79,15 @@ export default function BeltProgress() {
                 ))}
               </ol>
             )}
+          </article>
+
+          {/* FSDP-116: download an official record of belt, gradings and membership */}
+          <article className="prog-card record-cta">
+            <div>
+              <h2 className="prog-card-title">Belt and membership record</h2>
+              <p className="prog-muted">A one-page PDF with a QR code another dojo or your school can scan to check it.</p>
+            </div>
+            <Link to="/record" className="prog-btn">Download my record</Link>
           </article>
         </>
       )}

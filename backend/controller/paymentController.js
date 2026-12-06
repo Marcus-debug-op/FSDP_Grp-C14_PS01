@@ -113,7 +113,9 @@ export async function settlePendingPayments(studentId) {
   }
 }
 
-const FRONTEND_URL = () => (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+// Stripe sends the visitor's own browser back here, so this stays the address they
+// are already on (localhost while developing), not the deployed site.
+import { frontendUrl } from "../utils/urls.js";
 
 // GET /api/payments/options
 export async function getOptions(req, res, next) {
@@ -263,10 +265,10 @@ export async function createCheckout(req, res, next) {
       metadata,
       payment_intent_data: { metadata },             // lets us record declined cards
       expires_at: Math.floor(Date.now() / 1000) + 31 * 60, // unpaid checkouts expire after ~30 min
-      success_url: `${FRONTEND_URL()}/payments/success?session_id={CHECKOUT_SESSION_ID}`,
+      success_url: `${frontendUrl()}/payments/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: item.name === "Registration (New Member)"
-        ? `${FRONTEND_URL()}/registration/checkout?cancelled=1`
-        : `${FRONTEND_URL()}/payments?cancelled=1`,
+        ? `${frontendUrl()}/registration/checkout?cancelled=1`
+        : `${frontendUrl()}/payments?cancelled=1`,
     });
     } catch (err) {
       // Registration only: Stripe failed, so mark this payment failed. The next

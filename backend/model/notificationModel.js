@@ -6,8 +6,9 @@
 // the same webhook twice.
 import pool from "../db.js";
 import { sendEmail } from "../utils/mailer.js";
-
-const FRONTEND_URL = () => (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+// These links are opened from an inbox, on whatever device the person reads mail on,
+// so they need the deployed site rather than the CORS origin.
+import { publicSiteUrl, warnIfUnreachable } from "../utils/urls.js";
 
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -16,12 +17,20 @@ const escapeHtml = (s) =>
 // email = { subject, paragraphs: [..], button?: { label, path } }
 // Never throws: a notice that fails must not undo a booking or payment that
 // already worked. Returns the new notice id, or null if it already existed.
+//
+// The dedupe key stops a second notice for the same event. One exception: if the
+// notice is already there but its email never got out, a repeat call retries the
+// email, because nothing else in the system ever will. Only 'failed' is retried,
+// so a notice already emailed ('sent') still returns null and nobody gets it twice.
+// The title and body are refreshed with it, so the notice and the email agree.
 export async function notify({ userId, type, title, body, dedupeKey, email = null }) {
   try {
     const result = await pool.query(
       `INSERT INTO notifications (user_id, type, title, body, dedupe_key, email_status)
        VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (dedupe_key) DO NOTHING
+       ON CONFLICT (dedupe_key) DO UPDATE
+         SET email_status = 'pending', title = EXCLUDED.title, body = EXCLUDED.body
+         WHERE notifications.email_status = 'failed'
        RETURNING id`,
       [userId, type, title.slice(0, 100), body, dedupeKey, email ? "pending" : "none"]
     );
@@ -42,7 +51,8 @@ async function deliver(id, userId, { subject, paragraphs, button }) {
     const user = (await pool.query("SELECT email, full_name FROM users WHERE id = $1", [userId])).rows[0];
     if (!user) return;
     const firstName = user.full_name.split(" ")[0];
-    const link = button && { label: button.label, url: `${FRONTEND_URL()}${button.path}` };
+    const link = button && { label: button.label, url: `${publicSiteUrl()}${button.path}` };
+    if (link) warnIfUnreachable(link.url, `The "${link.label}" button in an email`);
 
     const text = [
       `Hi ${firstName},`,

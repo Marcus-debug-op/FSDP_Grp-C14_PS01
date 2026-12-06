@@ -117,6 +117,7 @@ export default function AdminStudents() {
                 <th scope="col">Membership</th>
                 <th scope="col" className="num">Credits</th>
                 <th scope="col">Last class</th>
+                <th scope="col"><span className="visually-hidden">Actions</span></th>{/* FSDP-116 */}
               </tr>
             </thead>
             <tbody>
@@ -133,6 +134,7 @@ export default function AdminStudents() {
                   </td>
                   <td data-label="Credits" className="num">{s.credits}</td>
                   <td data-label="Last class">{s.lastAttended ? formatShortDate(s.lastAttended) : <span className="adm-muted">Never</span>}</td>
+                  <td data-label="Record"><Link to={`/admin/students/${s.id}/record`} className="adm-link" aria-label={`Download record for ${s.fullName}`}>Download record</Link></td>{/* FSDP-116 */}
                 </tr>
               ))}
             </tbody>

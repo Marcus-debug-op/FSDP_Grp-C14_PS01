@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext.jsx";
 import EmailVerifyBanner from "../../components/EmailVerifyBanner.jsx";
 import { getProfile, getPhotoReviewStatus, getApplicationStatus, reapplyForMembership, resubmitApplicationPhoto } from "../../../js/services/studentService.js";
 import "../../../css/student-profile.css";
+import "../../../css/record.css"; // FSDP-116
 
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const TOKEN_KEY = "shinjukai_token";
@@ -229,6 +230,8 @@ export default function StudentProfile() {
             </dl></section>
           </div>
           <section className="stprofile-card stprofile-membership"><div><h2>Membership</h2><p>Plan selected during registration</p></div><div className="stprofile-member-right"><strong>{profile.membershipPlan === "annual" ? "1-year membership" : nice(profile.membershipPlan)}</strong><span className={profile.membershipStatus === "active" ? "stprofile-status active" : "stprofile-status"}>{profile.membershipStatus === "active" ? "Active" : profile.membershipStatus === "pending_payment" ? (application?.paymentStatus === "succeeded" ? "Paid · awaiting approval" : "Payment pending") : nice(profile.membershipStatus)}</span></div></section>
+          {/* FSDP-116: on Profile too, because expired members can't open My Belt */}
+          <section className="stprofile-card stprofile-membership"><div><h2>Belt and membership record</h2><p>A one-page PDF of your belt, grading history and membership.</p></div><Link to="/record" className="stprofile-action record-link">Download my record</Link></section>
           <p className="stprofile-footnote">Your registration status is updated from your application, verified payment and membership records. Membership activation also requires approval and an accepted profile photo. Passwords and uploaded documents are never displayed.</p>
         </>}
       </div>

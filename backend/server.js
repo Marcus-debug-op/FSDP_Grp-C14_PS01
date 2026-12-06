@@ -15,6 +15,8 @@ import registrationRoutes from "./routes/registrationRoutes.js";
 import gradingRoutes from "./routes/gradingRoutes.js";
 import gradingResultRoutes from "./routes/gradingResultRoutes.js"; // FSDP-106
 import privateGradingRequestRoutes from "./routes/privateGradingRequestRoutes.js"; // FSDP-104
+import recordRoutes from "./routes/recordRoutes.js"; // FSDP-116
+import { frontendUrl } from "./utils/urls.js";
 import sessionRoutes from "./routes/sessionRoutes.js";
 import { startHolidaySync } from "./utils/holidaySync.js";
 
@@ -37,7 +39,7 @@ app.set("trust proxy", 1);
 // Optional EXTRA_CORS_ORIGINS (comma-separated) lets a second address in while
 // testing, e.g. your laptop's Wi-Fi address for phone testing. Leave it unset normally.
 const allowedOrigins = [
-  process.env.FRONTEND_URL || "http://localhost:5173",
+  frontendUrl(),
   ...(process.env.EXTRA_CORS_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean),
 ];
 app.use(cors({ origin: allowedOrigins }));
@@ -60,6 +62,7 @@ app.use("/api/classes", publicClassRoutes);
 app.use("/api/grading", gradingRoutes);
 app.use("/api/grading-results", gradingResultRoutes); // FSDP-106: admin / chief examiner releases results
 app.use("/api/grading-requests", privateGradingRequestRoutes); // FSDP-104: private grading requests
+app.use("/api/record", recordRoutes); // FSDP-116: belt and membership record
 app.use("/api/sessions", sessionRoutes);
 
 // Unknown address

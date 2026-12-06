@@ -138,6 +138,7 @@ export default function AdminStudentProfile() {
               {student.age !== null && `Age ${student.age} · `}{student.centreName ? `Home dojo: ${student.centreName}` : "No home dojo set"} · Joined {formatShortDate(student.joinedOn)}
             </>
           }
+          /* FSDP-116 */ actions={<Link className="btn btn-outline" to={`/admin/students/${student.id}/record`}>Download record</Link>}
         />
 
         <ul className="stats admin-stats">
