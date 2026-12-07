@@ -1,0 +1,369 @@
+openapi: 3.0.3
+info:
+  title: Aikido Shinju-Kai Admin API
+  version: 1.0.0
+  description: |
+    Admin endpoints for private lessons, cover requests, dojo closures and grading panels.
+    Sign in with POST /api/auth/login, copy the token, then press Authorize and paste it.
+    Try each admin endpoint once with a student token too. It should answer 403.
+servers:
+  - url: http://localhost:3000
+    description: Local backend
+  - url: https://your-backend.onrender.com
+    description: Render (replace with your Render address)
+tags:
+  - name: Auth
+  - name: Private lessons
+  - name: Cover requests
+  - name: Closures
+  - name: Grading
+security:
+  - bearerAuth: []
+paths:
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in and get a token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, example: admin@example.com }
+                password: { type: string, example: your-password }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  user: { type: object }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+
+  /api/admin/private-lessons:
+    get:
+      tags: [Private lessons]
+      summary: List private lesson requests, upcoming or past lessons
+      parameters:
+        - name: view
+          in: query
+          schema: { type: string, enum: [requests, upcoming, past], default: requests }
+      responses:
+        "200":
+          description: Lessons and counts for each tab
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  view: { type: string }
+                  lessons: { type: array, items: { $ref: "#/components/schemas/PrivateLesson" } }
+                  counts: { type: object }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Private lessons]
+      summary: Schedule a private lesson for a student
+      description: Takes 3 credits from the student and sends the instructor an offer. Answers 409 if the instructor is busy, cannot travel in time, the dojo is closed or the student has too few credits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId, centreId, instructorId, date, startTime, endTime]
+              properties:
+                studentId: { type: integer, example: 25 }
+                centreId: { type: integer, example: 1 }
+                instructorId: { type: integer, example: 9 }
+                date: { type: string, format: date, example: "2027-01-20" }
+                startTime: { type: string, example: "10:00" }
+                endTime: { type: string, example: "11:00" }
+                adminNote: { type: string, example: Bring a jo }
+      responses:
+        "201":
+          description: Scheduled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lesson: { $ref: "#/components/schemas/PrivateLesson" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/private-lessons/availability:
+    get:
+      tags: [Private lessons]
+      summary: See which instructors are free for a time slot
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date, example: "2027-01-20" } }
+        - { name: startTime, in: query, required: true, schema: { type: string, example: "10:00" } }
+        - { name: endTime, in: query, required: true, schema: { type: string, example: "11:00" } }
+        - { name: centreId, in: query, required: true, schema: { type: integer, example: 1 } }
+      responses:
+        "200":
+          description: Every instructor with whether they are free, and any closure that day
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  instructors: { type: array, items: { $ref: "#/components/schemas/InstructorSlot" } }
+                  closure: { type: object, nullable: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/private-lessons/{id}/cancel:
+    patch:
+      tags: [Private lessons]
+      summary: Cancel a private lesson and refund the credits
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                adminNote: { type: string, example: Instructor unwell }
+      responses:
+        "200": { description: Cancelled and refunded }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/cover-requests:
+    get:
+      tags: [Cover requests]
+      summary: List cover requests from instructors
+      parameters:
+        - name: view
+          in: query
+          schema: { type: string, enum: [open, recent], default: open }
+      responses:
+        "200": { description: Cover requests }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/cover-requests/{id}/availability:
+    get:
+      tags: [Cover requests]
+      summary: Rank instructors who could cover the class
+      description: The best free instructor is marked suggested. Teaching at that dojo counts most, then having taught the class, then fewest covers this month.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Ranked instructors
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  suggestedId: { type: integer, nullable: true }
+                  instructors:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/InstructorSlot"
+                        - type: object
+                          properties:
+                            suggested: { type: boolean }
+                            declined: { type: boolean }
+                            fit:
+                              type: object
+                              properties:
+                                score: { type: integer }
+                                reasons: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/admin/cover-requests/{id}/offer:
+    post:
+      tags: [Cover requests]
+      summary: Offer the class to an instructor
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [instructorId]
+              properties:
+                instructorId: { type: integer, example: 10 }
+      responses:
+        "200": { description: Offer sent }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/closures/preview:
+    get:
+      tags: [Closures]
+      summary: See what a closure would cancel before saving it
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date, example: "2027-01-20" } }
+        - { name: centreId, in: query, description: Leave empty to close every dojo, schema: { type: integer } }
+      responses:
+        "200": { description: Number of classes, bookings, private lessons and gradings affected }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/closures:
+    post:
+      tags: [Closures]
+      summary: Close a dojo (or every dojo) for a day
+      description: Cancels that day's classes and private lessons, refunds students and tells everyone affected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, reason]
+              properties:
+                date: { type: string, format: date, example: "2027-01-20" }
+                centreId: { type: integer, nullable: true, example: 1 }
+                kind: { type: string, enum: [closure, public_holiday], default: closure }
+                reason: { type: string, example: Floor repairs }
+      responses:
+        "201": { description: Closed, with the classes and lessons that were cancelled }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/closures/holidays:
+    get:
+      tags: [Closures]
+      summary: List Singapore public holidays loaded from data.gov.sg
+      responses:
+        "200": { description: Public holidays and whether each closes the dojos }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/admin/grading-sessions:
+    post:
+      tags: [Grading]
+      summary: Create a grading with a chief examiner and up to 3 panel members
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [centreId, gradingDate, startTime, registrationClosesOn, minBeltId, maxBeltId]
+              properties:
+                centreId: { type: integer, example: 1 }
+                gradingDate: { type: string, format: date, example: "2027-02-20" }
+                startTime: { type: string, example: "10:00" }
+                registrationClosesOn: { type: string, format: date, example: "2027-02-10" }
+                minBeltId: { type: integer, example: 2 }
+                maxBeltId: { type: integer, example: 4 }
+                examinerId: { type: integer, example: 9 }
+                panelIds: { type: array, maxItems: 3, items: { type: integer }, example: [10, 11] }
+      responses:
+        "201": { description: Grading created }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/private-gradings:
+    post:
+      tags: [Grading]
+      summary: Create a private grading that only one student can see
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId, centreId, gradingDate, startTime, examinerId]
+              properties:
+                studentId: { type: integer, example: 25 }
+                centreId: { type: integer, example: 1 }
+                gradingDate: { type: string, format: date, example: "2027-02-20" }
+                startTime: { type: string, example: "14:00" }
+                examinerId: { type: integer, example: 9 }
+                panelIds: { type: array, maxItems: 3, items: { type: integer }, example: [10] }
+                note: { type: string, example: Please arrive 15 minutes early }
+      responses:
+        "201": { description: Private grading created }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Message:
+      type: object
+      properties:
+        message: { type: string }
+    InstructorSlot:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        isFree: { type: boolean }
+        clash: { type: object, nullable: true }
+    PrivateLesson:
+      type: object
+      properties:
+        id: { type: integer }
+        status: { type: string, enum: [requested, scheduled, completed, no_show, cancelled, declined] }
+        creditCost: { type: integer }
+        student: { type: object }
+        instructor: { type: object, nullable: true }
+  responses:
+    BadRequest:
+      description: Something in the request is missing or invalid
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Message" }
+    Unauthorised:
+      description: No token, or the token has expired
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Message" }
+    Forbidden:
+      description: Signed in, but not an admin
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Message" }
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Message" }
+    Conflict:
+      description: Clashes with something already booked, or the dojo is closed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Message" }
