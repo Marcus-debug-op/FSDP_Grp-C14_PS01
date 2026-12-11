@@ -1,11 +1,13 @@
 openapi: 3.0.3
 info:
-  title: Aikido Shinju-Kai Admin API
+  title: Aikido Shinju-Kai Admin and Instructor API
   version: 1.0.0
   description: |
-    Admin endpoints for private lessons, cover requests, dojo closures and grading panels.
+    Admin endpoints for private lessons, cover requests, dojo closures and grading panels,
+    and instructor endpoints for classes, attendance, leave, cover and lesson offers.
     Sign in with POST /api/auth/login, copy the token, then press Authorize and paste it.
-    Try each admin endpoint once with a student token too. It should answer 403.
+    Admin endpoints need an admin token and instructor endpoints need an instructor token.
+    Try each group once with a student token too. It should answer 403.
 servers:
   - url: http://localhost:3000
     description: Local backend
@@ -17,6 +19,9 @@ tags:
   - name: Cover requests
   - name: Closures
   - name: Grading
+  - name: Instructor classes
+  - name: Instructor leave
+  - name: Instructor cover and offers
 security:
   - bearerAuth: []
 paths:
@@ -315,6 +320,225 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/instructor/classes:
+    get:
+      tags: [Instructor classes]
+      summary: The instructor's classes and private lessons on one day
+      parameters:
+        - { name: date, in: query, description: Defaults to today, schema: { type: string, format: date, example: "2027-01-20" } }
+      responses:
+        "200": { description: Classes, private lessons and any closures that day }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/instructor/calendar:
+    get:
+      tags: [Instructor classes]
+      summary: The instructor's month or week, with leave and gradings
+      parameters:
+        - { name: month, in: query, schema: { type: string, example: "2027-01" } }
+        - { name: week, in: query, description: Use instead of month for 7 days from this date, schema: { type: string, format: date } }
+      responses:
+        "200": { description: Calendar entries }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/instructor/past-lessons:
+    get:
+      tags: [Instructor classes]
+      summary: Past lessons, 20 at a time, with how many came
+      parameters:
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: A page of past lessons
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hasMore: { type: boolean }
+                  lessons: { type: array, items: { type: object } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/instructor/sessions/{id}/roster:
+    get:
+      tags: [Instructor classes]
+      summary: Students booked into one of the instructor's classes
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: The class and its roster }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/instructor/sessions/{id}/attendance:
+    put:
+      tags: [Instructor classes]
+      summary: Mark attendance for students on the roster
+      description: Only on or after the class date, and until 24 hours after it ends. A null status clears a mark.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [records]
+              properties:
+                records:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      studentId: { type: integer, example: 25 }
+                      status: { type: string, nullable: true, enum: [present, absent], example: present }
+      responses:
+        "200": { description: Saved, with the updated roster }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/instructor/leave:
+    get:
+      tags: [Instructor leave]
+      summary: The instructor's leave that hasn't ended, with how cover is going
+      responses:
+        "200": { description: Leave list }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Instructor leave]
+      summary: Take leave and ask for cover for every class in it
+      description: Classes at least 12 hours away get a cover request. Every admin is told once for the whole leave.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to]
+              properties:
+                from: { type: string, format: date, example: "2027-02-10" }
+                to: { type: string, format: date, example: "2027-02-12" }
+                reason: { type: string, maxLength: 300, example: Overseas trip }
+      responses:
+        "201":
+          description: Leave saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  coverRequested: { type: integer }
+                  leave: { type: array, items: { type: object } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/instructor/leave/preview:
+    get:
+      tags: [Instructor leave]
+      summary: See which classes and private lessons leave would affect
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date, example: "2027-02-10" } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date, example: "2027-02-12" } }
+      responses:
+        "200": { description: Affected classes (with will_ask, already_asked or too_late) and private lessons }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/instructor/leave/{id}:
+    delete:
+      tags: [Instructor leave]
+      summary: Cancel leave and withdraw cover requests nobody has taken
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: Cancelled, with how many cover requests were withdrawn }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/instructor/sessions/{id}/cover-request:
+    post:
+      tags: [Instructor cover and offers]
+      summary: "Can't make it: ask the admin to find cover for a class"
+      description: Must be at least 12 hours before the class starts.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 300, example: Family event }
+      responses:
+        "201": { description: Cover requested and admins told }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/instructor/offers:
+    get:
+      tags: [Instructor cover and offers]
+      summary: Private lessons and cover the admin has asked this instructor to take
+      responses:
+        "200": { description: Offers waiting for an answer }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/instructor/offers/{id}/accept:
+    post:
+      tags: [Instructor cover and offers]
+      summary: Accept an offer
+      description: Accepting a cover offer moves the class to this instructor.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: Accepted }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/instructor/offers/{id}/decline:
+    post:
+      tags: [Instructor cover and offers]
+      summary: Decline an offer with a reason
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 300, example: Teaching at another dojo }
+      responses:
+        "200": { description: Declined and the admin told }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -353,7 +577,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Message" }
     Forbidden:
-      description: Signed in, but not an admin
+      description: Signed in, but not the right role for this endpoint
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Message" }
