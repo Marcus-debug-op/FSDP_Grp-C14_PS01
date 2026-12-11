@@ -1,4 +1,6 @@
 import { expect } from "@playwright/test";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 export const canWrite = process.env.E2E_ALLOW_WRITES === "true";
 
@@ -12,7 +14,31 @@ export function hasAccount(role) {
   return Boolean(email && password);
 }
 
+export function authFile(role) {
+  return fileURLToPath(new URL(`./.auth/${role}.json`, import.meta.url));
+}
+
+async function useSavedSignIn(page, role) {
+  const file = authFile(role);
+  if (!existsSync(file)) return false;
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  const items = saved.origins.flatMap((o) => o.localStorage);
+  if (items.length === 0) return false;
+  await page.addInitScript((pairs) => {
+    for (const { name, value } of pairs) window.localStorage.setItem(name, value);
+  }, items);
+  await page.goto("/dashboard");
+  try {
+    await expect(page.locator("main").getByRole("heading").first()).toBeVisible({ timeout: 60000 });
+    await page.waitForLoadState("networkidle");
+    return /\/dashboard/.test(page.url()) && (await page.locator("form.auth-form").count()) === 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function signIn(page, role) {
+  if (await useSavedSignIn(page, role)) return;
   const { email, password } = account(role);
   await page.goto("/signin");
   await page.getByLabel("Email").fill(email);

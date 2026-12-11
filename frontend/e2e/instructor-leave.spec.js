@@ -26,11 +26,11 @@ test("P6 an instructor takes leave and then cancels it", async ({ page }) => {
 
   await form.getByLabel("Reason (optional)").fill("Playwright check");
   await confirm.click();
-  await expect(page.locator(".leave-panel .notice")).toContainText("Leave saved");
+  await expect(page.locator(".leave-panel .notice[role=status]")).toContainText("Leave saved");
 
   const row = page.locator(".leave-row", { hasText: "Playwright check" });
   await expect(row).toBeVisible();
   await row.getByRole("button", { name: "Cancel leave" }).click();
-  await expect(page.locator(".leave-panel .notice")).toContainText("Leave cancelled");
+  await expect(page.locator(".leave-panel .notice[role=status]")).toContainText("Leave cancelled");
   await expect(row).toHaveCount(0);
 });

@@ -30,7 +30,8 @@ if (existsSync(liveEnv)) {
 process.env.DATABASE_URL = testDb;
 process.env.JWT_SECRET = "jest-test-secret";
 process.env.FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:5173";
-process.env.STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || "sk_test_jest";
+process.env.STRIPE_SECRET_KEY = "sk_test_jest_not_a_real_key";
+process.env.STRIPE_WEBHOOK_SECRET = "whsec_jest_test_secret";
 process.env.HOLIDAY_SYNC = "off";
 for (const key of ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN", "SMTP_HOST", "SMTP_USER", "SMTP_PASS", "MAIL_FROM"]) {
   process.env[key] = "";

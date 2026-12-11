@@ -1,13 +1,14 @@
 openapi: 3.0.3
 info:
-  title: Aikido Shinju-Kai Admin and Instructor API
+  title: Aikido Shinju-Kai API
   version: 1.0.0
   description: |
     Admin endpoints for private lessons, cover requests, dojo closures and grading panels,
-    and instructor endpoints for classes, attendance, leave, cover and lesson offers.
+    instructor endpoints for classes, attendance, leave, cover and lesson offers,
+    and student endpoints for booking, 1-on-1 requests, check-in, grading and the inbox.
     Sign in with POST /api/auth/login, copy the token, then press Authorize and paste it.
-    Admin endpoints need an admin token and instructor endpoints need an instructor token.
-    Try each group once with a student token too. It should answer 403.
+    Each group needs a token for its own role (admin, instructor or student).
+    Try each group once with another role's token too. It should answer 403.
 servers:
   - url: http://localhost:3000
     description: Local backend
@@ -22,6 +23,12 @@ tags:
   - name: Instructor classes
   - name: Instructor leave
   - name: Instructor cover and offers
+  - name: Student lessons
+  - name: Student 1-on-1 sessions
+  - name: Student check-in
+  - name: Student grading
+  - name: Student record and inbox
+  - name: Student payments
 security:
   - bearerAuth: []
 paths:
@@ -538,6 +545,332 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/student/dashboard:
+    get:
+      tags: [Student lessons]
+      summary: The student's dashboard (belt, credits, membership, next lessons)
+      responses:
+        "200": { description: Dashboard }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/student/lessons:
+    get:
+      tags: [Student lessons]
+      summary: Classes the student can book in the next two weeks
+      parameters:
+        - { name: type, in: query, schema: { type: string, enum: [all, group, private] } }
+        - { name: centreId, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: Lessons, credits, closures and the cancel notice hours }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/student/lessons/{sessionId}/book:
+    post:
+      tags: [Student lessons]
+      summary: Book a class
+      description: Takes the class's credits. Needs an active membership, enough credits and a free spot. Refused on a closed day.
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: integer } }
+      responses:
+        "201":
+          description: Booked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bookingId: { type: integer }
+                  creditUsed: { type: integer }
+                  creditsLeft: { type: integer }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/student/lessons/{sessionId}/cancel:
+    post:
+      tags: [Student lessons]
+      summary: Cancel a booking
+      description: At least 24 hours before, the credit comes back. Later, it answers 409 with code late_cancel until acceptLostCredit is true.
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                acceptLostCredit: { type: boolean, example: false }
+      responses:
+        "200": { description: Cancelled, with credits left }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/student/timetable:
+    get:
+      tags: [Student lessons]
+      summary: The student's booked lessons for a month or week
+      parameters:
+        - { name: month, in: query, schema: { type: string, example: "2027-01" } }
+        - { name: week, in: query, schema: { type: string, format: date } }
+      responses:
+        "200": { description: Timetable }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/student/history:
+    get:
+      tags: [Student lessons]
+      summary: Lessons the student has attended
+      responses:
+        "200": { description: Lesson history }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/student/private-lessons:
+    get:
+      tags: [Student 1-on-1 sessions]
+      summary: The student's 1-on-1 requests and sessions
+      responses:
+        "200": { description: Requests and sessions }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Student 1-on-1 sessions]
+      summary: Ask for a 1-on-1 session
+      description: Needs 3 credits (taken only when the dojo schedules it), a date from tomorrow up to 60 days ahead, and at most 2 requests waiting.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [centreId, preferredDate, preferredTime]
+              properties:
+                centreId: { type: integer, example: 1 }
+                preferredDate: { type: string, format: date, example: "2027-01-20" }
+                preferredTime:
+                  type: string
+                  enum: ["Morning (before 12pm)", "Afternoon (12pm to 5pm)", "Evening (after 5pm)", "Any time"]
+                note: { type: string, maxLength: 500, example: Preparing for my next grading }
+      responses:
+        "201": { description: Request sent }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/student/private-lessons/{id}/withdraw:
+    post:
+      tags: [Student 1-on-1 sessions]
+      summary: Withdraw a 1-on-1 request that hasn't been scheduled
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: Withdrawn }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/student/check-in/code:
+    post:
+      tags: [Student check-in]
+      summary: Check in to class with the 6-digit code on the instructor's screen
+      description: Only for students booked into a class that is on now. Get a code from POST /api/instructor/sessions/{id}/qr with the instructor's token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, example: "123456" }
+      responses:
+        "200": { description: Already checked in }
+        "201": { description: Checked in }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/grading/eligibility:
+    get:
+      tags: [Student grading]
+      summary: The student's progress to the next belt and their next grading
+      responses:
+        "200": { description: Belt, progress, what is still needed, next grading and fee }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/grading/applications:
+    post:
+      tags: [Student grading]
+      summary: Apply for the grading offered to the student and get a Stripe payment link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gradingSessionId]
+              properties:
+                gradingSessionId: { type: integer, example: 4 }
+      responses:
+        "200":
+          description: Stripe Checkout link for the exam fee
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/grading-requests/me:
+    get:
+      tags: [Student grading]
+      summary: The student's private grading request and whether they can ask
+      responses:
+        "200": { description: Latest request and what the student can do }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/grading-requests:
+    post:
+      tags: [Student grading]
+      summary: Ask for a private grading
+      description: Only once the student meets every requirement for the next belt. Up to 3 different dates, 7 to 90 days away.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [centreId, dates]
+              properties:
+                centreId: { type: integer, example: 1 }
+                dates: { type: array, minItems: 1, maxItems: 3, items: { type: string, format: date }, example: ["2027-01-20", "2027-01-27"] }
+                note: { type: string, maxLength: 500, example: Weekends are best }
+      responses:
+        "201": { description: Request sent to the admin }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/grading-requests/{id}/withdraw:
+    post:
+      tags: [Student grading]
+      summary: Withdraw the student's own private grading request
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: Withdrawn }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/record/me:
+    get:
+      tags: [Student record and inbox]
+      summary: The student's belt and membership record
+      responses:
+        "200": { description: Record }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/student/notices:
+    get:
+      tags: [Student record and inbox]
+      summary: The student's inbox
+      responses:
+        "200":
+          description: Notices and how many are unread
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unread: { type: integer }
+                  notices: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/student/notices/read:
+    post:
+      tags: [Student record and inbox]
+      summary: Mark every notice as read
+      responses:
+        "200": { description: All read }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/payments/options:
+    get:
+      tags: [Student payments]
+      summary: Membership plans and credit packages this student can buy
+      responses:
+        "200": { description: Plans and packages with prices }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/payments/checkout:
+    post:
+      tags: [Student payments]
+      summary: Start a Stripe Checkout for a membership or credit package
+      description: The price always comes from the database, never from the request. Credits need an active membership. Opens a real Stripe test checkout, so pay with card 4242 4242 4242 4242.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, itemId]
+              properties:
+                kind: { type: string, enum: [membership, credits], example: credits }
+                itemId: { type: integer, example: 3 }
+      responses:
+        "201":
+          description: Stripe Checkout link
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/payments/session/{sessionId}:
+    get:
+      tags: [Student payments]
+      summary: How a checkout ended (used by the Payment Success page)
+      description: Only the student who paid can see it. The webhook at POST /api/payments/webhook is called by Stripe with a signature, so it is tested in Jest instead of here.
+      parameters:
+        - { name: sessionId, in: path, required: true, schema: { type: string, example: cs_test_123 } }
+      responses:
+        "200": { description: Payment status (pending, succeeded or failed) }
+        "401": { $ref: "#/components/responses/Unauthorised" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
 components:
   securitySchemes:
