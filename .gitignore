@@ -36,3 +36,4 @@ Thumbs.db
 # Test results
 test-results/
 playwright-report/
+frontend/e2e/.auth/
