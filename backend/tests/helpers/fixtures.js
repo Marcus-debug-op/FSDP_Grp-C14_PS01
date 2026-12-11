@@ -105,6 +105,21 @@ export async function openWeekdays(count, fromDays = 120) {
   return result.rows.map((r) => r.day);
 }
 
+export async function singaporeIn(hours) {
+  const row = await one(
+    `SELECT to_char(t, 'YYYY-MM-DD') AS date, to_char(t, 'HH24:MI') AS time
+     FROM (SELECT date_trunc('minute', (NOW() AT TIME ZONE 'Asia/Singapore') + make_interval(mins => $1::int)) AS t) x`,
+    [Math.round(hours * 60)]
+  );
+  return row;
+}
+
+export function addMinutes(hhmm, minutes) {
+  const [h, m] = hhmm.split(":").map(Number);
+  const total = Math.min(h * 60 + m + minutes, 23 * 60 + 59);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
 export function addDays(ymd, days) {
   const d = new Date(`${ymd}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -126,6 +141,7 @@ export async function cleanUp() {
     ["DELETE FROM grading_assessments WHERE instructor_id = ANY($1)", [users]],
     ["DELETE FROM grading_applications WHERE student_id = ANY($1) OR grading_session_id IN (SELECT id FROM grading_sessions WHERE centre_id = ANY($2))", [users, centres]],
     ["DELETE FROM grading_sessions WHERE centre_id = ANY($1) OR private_student_id = ANY($2) OR examiner_id = ANY($2)", [centres, users]],
+    ["DELETE FROM instructor_leave WHERE instructor_id = ANY($1)", [users]],
     ["DELETE FROM lesson_offers WHERE instructor_id = ANY($1) OR offered_by = ANY($1)", [users]],
     ["DELETE FROM credit_transactions WHERE student_id = ANY($1)", [users]],
     ["DELETE FROM cover_requests WHERE instructor_id = ANY($1) OR resolved_by = ANY($1)", [users]],

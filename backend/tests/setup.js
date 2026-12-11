@@ -14,7 +14,15 @@ if (!testDb) {
 const liveEnv = new URL("../.env", import.meta.url);
 if (existsSync(liveEnv)) {
   const live = dotenv.parse(readFileSync(liveEnv));
-  if (live.DATABASE_URL && live.DATABASE_URL === testDb) {
+  const where = (url) => {
+    try {
+      const u = new URL(url.trim());
+      return `${u.hostname.replace("-pooler", "")}${u.pathname}`;
+    } catch {
+      return url.trim();
+    }
+  };
+  if (live.DATABASE_URL && where(live.DATABASE_URL) === where(testDb)) {
     throw new Error("TEST_DATABASE_URL is the same as DATABASE_URL in .env. Use a separate Neon test branch.");
   }
 }
